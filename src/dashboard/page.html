@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ring-token" content="__RING_TOKEN__">
+<title>Ring</title>
+<style>
+  :root {
+    --bg: #0e1114; --panel: #151a1f; --panel-2: #1f262e; --hover: #1a2026; --line: #2a323b; --row-line: #222930;
+    --text: #e9edf1; --text-2: #c4ccd5; --muted: #93a0ad;
+    --brass: #d6a94a; --brass-hi: #f3d58c; --brass-lo: #8a6d2c;
+    --ringing: #f2a93b; --connected: #5fd08a; --closing: #e3cd5f; --ended: #56606b; --dropped: #ec6352;
+    --a-name: #f0c674; --a-bg: #1a1f26; --a-line: #2a323b;
+    --b-name: #7fd1c4; --b-bg: #15211f; --b-line: #26403b;
+    --bye-bg: #2a2414; --bye-line: #8a6d2c; --bye-meta: #c9b27a; --bye-text: #f4ecd6;
+    --display: "Big Shoulders Display", "Arial Narrow", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans); display: flex; flex-direction: column; }
+
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .plate { display: flex; align-items: center; gap: 10px; padding: 6px 16px; margin: 0; background: linear-gradient(#dcb35a, #b98f36); color: #1d1608; border-radius: 3px; box-shadow: inset 0 1px 0 var(--brass-hi), 0 1px 0 #000; font: 800 20px/1 var(--display); letter-spacing: .22em; }
+  .plate .screw { width: 6px; height: 6px; border-radius: 50%; background: #6e5420; }
+  .counters { display: flex; gap: 10px; font: 11px var(--mono); letter-spacing: .14em; color: var(--muted); }
+  .counter { display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; border: 1px solid var(--line); border-radius: 4px; }
+  .counter b { padding: 2px 8px; background: #07090b; color: var(--text); font-size: 15px; font-weight: 600; border-radius: 2px; letter-spacing: .06em; }
+  .counter.live b { color: var(--connected); }
+  .counter.ringing b { color: var(--ringing); }
+  header .spacer { flex: 1; }
+  .conn.ok #connText { display: none; }
+  .conn { font: 12px var(--mono); letter-spacing: .08em; color: var(--muted); display: flex; align-items: center; gap: 8px; text-transform: uppercase; }
+
+  main { flex: 1; display: grid; grid-template-columns: 360px 1fr; min-height: 0; }
+  #side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
+  #list { flex: 1; overflow-y: auto; }
+  .section { padding: 16px 20px 8px; font: 11px var(--mono); letter-spacing: .18em; color: var(--muted); }
+  .section.toggle { display: block; width: 100%; margin: 0; background: none; border: 0; text-align: left; cursor: pointer; }
+  .section.toggle:hover { color: var(--text-2); }
+  .section.toggle:focus-visible { outline: 2px solid var(--brass-hi); outline-offset: -2px; }
+  .section.toggle .chev { display: inline-block; margin-left: 8px; font-size: 9px; transition: transform .12s; }
+  .section.toggle[aria-expanded="false"] .chev { transform: rotate(90deg); }
+  .section.toggle .n { margin-left: 8px; letter-spacing: .06em; opacity: .7; }
+  .call + .section { padding-top: 24px; }
+  .empty { color: var(--muted); padding: 20px; }
+  .call { display: flex; align-items: flex-start; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--row-line); color: inherit; text-decoration: none; cursor: pointer; }
+  .call:last-child { border-bottom: 1px solid var(--row-line); }
+  .call:hover { background: var(--hover); }
+  .call.sel { background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--brass-lo); }
+  .call > .lamp { margin-top: 7px; }
+  .call .main { flex: 1; min-width: 0; }
+  .call .top { display: flex; align-items: baseline; gap: 10px; }
+  .call .top .when { margin-left: auto; white-space: nowrap; }
+  .call .id { font: 600 17px var(--mono); letter-spacing: .06em; }
+  .call.sel .id { color: var(--brass-hi); }
+  .call.finished .id { color: var(--text-2); }
+  .call .meta { display: block; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .call .meta .arrow { opacity: .7; }
+  .call.sel .meta, .call.sel .when { color: var(--text-2); }
+  .call .when { font: 12px var(--mono); color: var(--muted); }
+
+  .lamp { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--ended); box-shadow: 0 0 0 2px #1c2229; }
+  .lamp.ringing { background: var(--ringing); box-shadow: 0 0 0 2px #2e2412, 0 0 12px var(--ringing); animation: blink 1s steps(2, start) infinite; }
+  .lamp.connected, .lamp.on { background: var(--connected); box-shadow: 0 0 0 2px #14281d, 0 0 12px var(--connected); }
+  .lamp.closing { background: var(--closing); box-shadow: 0 0 0 2px #2c2a14, 0 0 8px var(--closing); }
+  .lamp.dropped, .lamp.off { background: var(--dropped); box-shadow: 0 0 0 2px #2e1613; }
+  .lamp.small { width: 6px; height: 6px; }
+  @keyframes blink { to { visibility: hidden; } }
+  @media (prefers-reduced-motion: reduce) { .lamp.ringing { animation: none; } }
+  .state { font: 11px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--muted); }
+  .state.ringing { color: var(--ringing); }
+  .state.connected { color: var(--connected); }
+  .state.closing { color: var(--closing); }
+  .state.dropped { color: var(--dropped); }
+
+  .actions { display: flex; gap: 10px; margin-left: auto; }
+  .btn { font: 600 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; padding: 9px 16px; min-height: 36px; border-radius: 4px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; }
+  .btn:hover { background: var(--hover); border-color: var(--muted); }
+  .btn:focus-visible { outline: 2px solid var(--brass-hi); outline-offset: 2px; }
+  .btn:disabled { opacity: .5; cursor: progress; }
+  .btn.small { padding: 5px 10px; min-height: 30px; font-size: 11px; }
+  .btn.danger { color: var(--dropped); border-color: #6a3434; background: transparent; }
+  .btn.danger:hover { background: #2a1714; }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 20px 22px; width: min(440px, calc(100vw - 32px)); box-shadow: 0 12px 40px #000a; }
+  dialog::backdrop { background: #0009; }
+  dialog h3 { margin: 0 0 8px; font-size: 15px; }
+  dialog p { margin: 0 0 14px; color: var(--text-2); font-size: 13px; }
+  dialog input { width: 100%; margin: 0 0 14px; padding: 8px 10px; background: #07090b; color: var(--text); border: 1px solid var(--line); border-radius: 4px; font: 13px var(--mono); }
+  dialog input:focus-visible { outline: 2px solid var(--brass-hi); outline-offset: 1px; }
+  dialog .row { display: flex; justify-content: flex-end; gap: 10px; }
+  .notice { flex-basis: 100%; padding: 10px 14px; border: 1px solid var(--brass-lo); border-radius: 4px; background: var(--bye-bg); color: var(--bye-text); font-size: 13px; }
+  .error-banner { flex-basis: 100%; color: var(--dropped); font: 12px var(--mono); }
+
+  #detail { container-type: inline-size; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+  #detail .head { padding: 16px 28px 14px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+  .head .actions .btn { padding: 6px 10px; min-height: 32px; font-size: 11px; letter-spacing: .06em; }
+  .head .actions .btn:not(:hover, :focus-visible) { color: var(--text-2); border-color: var(--line); }
+  .head .title { display: flex; align-items: center; gap: 14px; }
+  .head .bigid { font: 800 40px/1 var(--display); letter-spacing: .04em; color: var(--brass-hi); margin: 0; }
+  .head .status { display: flex; align-items: center; gap: 8px; font-size: 12px; letter-spacing: .14em; }
+  .parties { display: flex; align-items: center; min-width: 0; flex: 1; justify-content: center; }
+  .party { min-width: 0; overflow-wrap: anywhere; padding: 7px 10px; border: 1px solid #39424d; border-radius: 4px; background: #1c2229; }
+  .party.B { background: var(--b-bg); border-color: #2c4743; text-align: right; }
+  .party.pending { background: transparent; border-style: dashed; }
+  .party .role { font: 10px var(--mono); letter-spacing: .18em; color: var(--muted); text-transform: uppercase; }
+  .party .name { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--a-name); }
+  .party.B .name { color: var(--b-name); justify-content: flex-end; }
+  .party.pending .name { color: var(--muted); font-weight: 400; font-style: italic; }
+  .wire { width: 64px; height: 12px; flex: 0 1 64px; min-width: 22px; }
+  .reason { flex-basis: 100%; color: var(--muted); font-style: italic; margin-top: -4px; }
+  .back { display: none; }
+  .hand { flex: none; transform: rotate(-12deg); }
+
+  #transcript { flex: 1; overflow-y: auto; padding: 20px 28px 32px; display: flex; flex-direction: column; gap: 14px; }
+  .msg { max-width: min(720px, 80%); padding: 12px 16px; border: 1px solid var(--a-line); }
+  .msg.A { align-self: flex-start; background: var(--a-bg); border-radius: 4px 12px 12px 12px; }
+  .msg.B { align-self: flex-end; background: var(--b-bg); border-color: var(--b-line); border-radius: 12px 4px 12px 12px; }
+  .msg .who { font-size: 12px; color: var(--muted); margin-bottom: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+  .msg .who b { font-weight: 600; color: var(--a-name); }
+  .msg.B .who b { color: var(--b-name); }
+  .msg .who .seq { font-family: var(--mono); }
+  .msg .body { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg .body pre { white-space: pre; overflow-x: auto; margin: 8px 0; padding: 10px 12px; background: #07090b; border: 1px solid var(--line); border-radius: 4px; font: 12.5px/1.5 var(--mono); color: var(--text); }
+  .msg .body pre:first-child { margin-top: 0; }
+  .msg .body pre:last-child { margin-bottom: 0; }
+  .msg .body code { font: 12.5px var(--mono); }
+  .msg .body :not(pre) > code { padding: 1px 5px; background: #07090b; border: 1px solid var(--line); border-radius: 3px; }
+  .msg .body pre code { font: inherit; }
+  .msg.bye { border-color: var(--bye-line); }
+  .msg.bye .who { color: var(--bye-meta); }
+  .msg.A.bye .who b { color: var(--brass-hi); }
+  .msg.B.bye .who b { color: var(--b-name); }
+  .msg.bye .body { color: var(--bye-text); }
+  .msg.hangup { background: transparent; border-color: #6a3434; border-style: dashed; }
+  .msg .tag { font: 600 10.5px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--dropped); }
+  .event { align-self: center; max-width: 100%; font-size: 12.5px; color: var(--text-2); padding: 2px 10px; text-align: center; }
+  .event .lamp { margin-right: 8px; vertical-align: middle; }
+  .event svg { vertical-align: middle; margin-right: 6px; }
+  .event time { margin-left: 6px; color: var(--muted); font: 11.5px var(--mono); }
+  .event.bye { color: var(--bye-meta); }
+  .event.hangup { color: var(--dropped); }
+
+  #search { flex: 0 1 260px; min-width: 120px; min-height: 36px; padding: 6px 12px; background: #07090b; color: var(--text); border: 1px solid var(--line); border-radius: 4px; font: 13px var(--mono); }
+  #search:focus-visible { outline: 2px solid var(--brass-hi); outline-offset: 1px; }
+  .preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--text-2); font-size: 13px; line-height: 1.4; margin-top: 3px; }
+  .hit { display: block; padding: 6px 20px 6px 44px; color: var(--text-2); font-size: 12.5px; text-decoration: none; border-top: 1px solid var(--row-line); overflow-wrap: anywhere; }
+  .hit:hover { background: var(--hover); }
+  .hit .seq { font: 11px var(--mono); color: var(--muted); margin-right: 6px; }
+  mark { background: var(--brass-lo); color: var(--bye-text); border-radius: 2px; padding: 0 2px; }
+  .matched-on { display: block; font: 10.5px var(--mono); letter-spacing: .1em; color: var(--muted); text-transform: uppercase; }
+  .more { display: block; width: calc(100% - 40px); margin: 12px 20px 20px; }
+  .msg.hl, .event.hl { outline: 2px solid var(--brass-hi); outline-offset: 2px; }
+  #detail footer { display: flex; align-items: center; gap: 8px 18px; padding: 6px 24px; border-top: 1px solid var(--line); background: var(--panel); font: 12px var(--mono); color: var(--muted); text-transform: uppercase; }
+  .activity { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .exports { margin-left: auto; display: flex; gap: 2px; }
+  .export { position: relative; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 4px; background: transparent; padding: 0; border: 0; cursor: pointer; color: var(--muted); }
+  .export:is(:hover, :focus-visible) { color: var(--text); background: var(--hover); }
+  .export:focus-visible { outline: 2px solid var(--brass-hi); }
+  .export::after { content: attr(aria-label); position: absolute; bottom: calc(100% + 6px); right: 0; padding: 5px 9px; white-space: nowrap; text-transform: none; font: 13px var(--sans); background: var(--panel-2); color: var(--text); border: 1px solid #39424d; border-radius: 4px; pointer-events: none; visibility: hidden; }
+  .export:is(:hover, :focus-visible)::after { visibility: visible; }
+  .export[data-feedback]::after { content: attr(data-feedback); visibility: visible; }
+  .exports:has(.export:hover) .export:not(:hover)::after, .exports:has(.export:focus-visible):not(:hover) .export:not(:focus-visible)::after { visibility: hidden; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  @container (max-width: 670px) {
+    #detail .head { padding-inline: 14px; gap: 10px; }
+    .head .title { gap: 8px; }
+    .head .bigid { font-size: 30px; }
+    .head .status { font-size: 10px; letter-spacing: .05em; }
+    .party .role { letter-spacing: .04em; }
+    .party { padding: 6px; }
+    .wire { flex-basis: 30px; }
+    #detail footer { gap: 10px; font-size: 11px; }
+  }
+  @container (max-width: 540px) {
+    .parties { order: 1; flex-basis: 100%; }
+    .reason, .error-banner { order: 2; }
+    .activity { display: none; }
+  }
+  .placeholder { margin: auto; color: var(--muted); text-align: center; padding: 20px; }
+  .placeholder code { font-family: var(--mono); color: var(--text); }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 260px 1fr; }
+    .call { padding: 10px 14px; }
+    #detail .head, #transcript, #detail footer { padding-left: 16px; padding-right: 16px; }
+    .msg { max-width: 92%; }
+  }
+  @media (max-width: 700px) {
+    header { padding: 10px 14px; gap: 8px 12px; }
+    header .spacer { display: none; }
+    #search { order: 5; flex: 1 0 100%; }
+    .plate { font-size: 17px; padding: 5px 12px; }
+    main { grid-template-columns: 1fr; }
+    #side { border-right: 0; }
+    body[data-view="detail"] #side, body[data-view="list"] #detail { display: none; }
+    .back { display: inline-flex; }
+    body[data-view="detail"] #search, body[data-view="detail"] .counters { display: none; }
+    #detail .head { gap: 10px 14px; padding-top: 12px; }
+    .head .title { gap: 10px; }
+    .head .bigid { font-size: 32px; }
+    .parties { order: 1; flex-basis: 100%; }
+    .reason, .error-banner { order: 2; }
+    .wire { width: 28px; }
+    .party { min-width: 0; }
+    .back.btn { padding-inline: 6px; }
+    .msg { max-width: 100%; }
+
+  }
+  @media (max-width: 359px) {
+    #detail .head { gap: 8px; padding-inline: 10px; }
+    .head .title { flex-direction: column; gap: 2px; margin-inline: auto; }
+    .head .actions { margin-left: 0; }
+    #detail footer { padding-inline: 10px; }
+    #detail footer span:first-child { font-size: 10px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1 class="plate"><span class="screw" aria-hidden="true"></span>RING<span class="screw" aria-hidden="true"></span></h1>
+  <div class="counters" id="counts"></div>
+  <span class="spacer"></span>
+  <input type="search" id="search" placeholder="Search all calls…  ( / )" aria-label="Search all calls by participant, number, call ID or message" autocomplete="off">
+  <span class="conn" id="conn" role="status"><span class="lamp off" id="connLamp"></span><span id="connText">connecting</span></span>
+</header>
+<dialog id="ask" aria-labelledby="askTitle">
+  <form method="dialog">
+    <h3 id="askTitle"></h3>
+    <p id="askText"></p>
+    <input id="askReason" type="text" placeholder="Reason (optional)" autocomplete="off" aria-label="Reason (optional)">
+    <div class="row"><button type="button" class="btn" id="askCancel">Cancel</button><button type="submit" class="btn danger" id="askOk"></button></div>
+  </form>
+</dialog>
+<main>
+  <aside id="side">
+    <nav id="list" aria-label="Calls"></nav>
+  </aside>
+  <section id="detail"></section>
+  <span class="sr-only" role="status" id="copyStatus"></span>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const LIVE = new Set(["ringing", "connected", "closing"]);
+const TOKEN = document.querySelector('meta[name="ring-token"]').content;
+const shownState = (c) => c.state;
+let actionError = null; // { id, text } shown under the call header after a failed action
+let data = { active: [], history: { calls: [], next: null } };
+let older = []; // further pages of finished calls the operator asked for
+let olderNext = null;
+let fetched = {}; // finished calls opened for reading: id -> full call with messages
+let query = "", results = null, searchTimer = null, searchRun = 0;
+const parseHash = () => { const [id, seq] = location.hash.slice(1).split("/"); return { id: id || null, seq: seq ? Number(seq) : null }; };
+let selected = parseHash().id;
+let selectedSeq = parseHash().seq; // a message to scroll to and highlight, once
+let showFinished = localStorage.getItem("ring.showFinished") !== "0";
+
+function ago(iso) {
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  if (s < 60) return s + "s";
+  if (s < 3600) return Math.floor(s / 60) + "m";
+  if (s < 86400) return Math.floor(s / 3600) + "h";
+  return Math.floor(s / 86400) + "d";
+}
+const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const party = (c, role) => c.parties.find((p) => p.role === role);
+const pad = (n) => String(n).padStart(2, "0");
+
+// Static waving hand (Lucide "hand", ISC licence), tilted so it reads as a wave.
+const HAND = (size, color) =>
+  '<svg class="hand" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="' + color + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="said bye">' +
+  '<path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/>' +
+  '<path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>';
+
+// The wire between the party plates: solid green while connected, solid brass once someone has said bye,
+// dashed brass while ringing, dashed grey once the line is down.
+function wire(state) {
+  const up = state === "connected" || state === "closing";
+  const color = state === "connected" ? "var(--connected)"
+    : state === "closing" || state === "ringing" ? "var(--brass)"
+    : "var(--ended)";
+  const dash = up ? "" : ' stroke-dasharray="4 4"';
+  return '<svg class="wire" viewBox="0 0 80 12" aria-hidden="true"><line x1="0" y1="6" x2="80" y2="6" stroke="' + color + '" stroke-width="' + (up ? 3 : 2) + '"' + dash + "/></svg>";
+}
+
+const finishedCalls = () => {
+  const seen = new Set();
+  return [...data.history.calls, ...older].filter((c) => !seen.has(c.id) && seen.add(c.id));
+};
+const allCalls = () => [...data.active, ...finishedCalls()];
+const msgCount = (c) => (c.messages ? c.messages.length : c.message_count);
+const previewOf = (c) => {
+  if (c.preview !== undefined) return c.preview;
+  const first = (c.messages || []).find((m) => m.kind === "text");
+  const t = first ? first.body.replace(/\s+/g, " ").trim() : "";
+  return t.length > 140 ? t.slice(0, 139) + "…" : t;
+};
+
+function callRow(c, seq) {
+  const a = party(c, "A"), b = party(c, "B");
+  const isSel = c.id === selected;
+  const who = c.state === "ringing"
+    ? esc(a ? a.label : "?") + " → waiting for answer"
+    : esc(a ? a.label : "?") + ' <span class="arrow">→</span> ' + esc(b ? b.label : "…") + " · " + msgCount(c) + (msgCount(c) === 1 ? " msg" : " msgs");
+  const preview = previewOf(c);
+  return '<a class="call' + (isSel ? " sel" : "") + (LIVE.has(c.state) ? "" : " finished") + '" href="#' + esc(c.id) + (seq ? "/" + seq : "") + '"' + (isSel ? ' aria-current="true"' : "") + ">" +
+    '<span class="lamp ' + shownState(c) + '"></span>' +
+    '<span class="main"><span class="top"><span class="id">' + esc(c.id) + '</span><span class="state ' + shownState(c) + '">' + shownState(c) + '</span><span class="when" title="' + esc(new Date(c.updated_at).toLocaleString()) + '">' + ago(c.updated_at) + " ago</span></span>" +
+    '<span class="meta">' + who + "</span>" + (preview ? '<span class="preview">' + esc(preview) + "</span>" : "") + "</span></a>";
+}
+
+function renderCounts() {
+  const ringing = data.active.filter((c) => c.state === "ringing").length;
+  const live = data.active.length - ringing; // connected or closing
+  $("counts").innerHTML =
+    '<span class="counter live"><b>' + pad(live) + "</b>LIVE</span>" +
+    '<span class="counter ringing"><b>' + pad(ringing) + "</b>RINGING</span>";
+}
+
+function renderResults() {
+  if (!results.length) return '<div class="empty">No calls match “' + esc(query) + '”.</div>';
+  return '<div class="section">' + results.length + " MATCHING CALL" + (results.length === 1 ? "" : "S") + "</div>" +
+    results.map((h) =>
+      callRow(h.call) + '<span class="hit matched-on">matched on ' + h.matched_on.join(", ") + "</span>" +
+      h.matches.map((m) =>
+        '<a class="hit" href="#' + esc(h.call.id) + "/" + m.seq + '"><span class="seq">#' + m.seq + " " + esc(m.from || "ring") + "</span>" +
+        esc(m.before) + "<mark>" + esc(m.match) + "</mark>" + esc(m.after) + "</a>").join("")).join("");
+}
+
+function renderList() {
+  renderCounts();
+  if (results) { $("list").innerHTML = renderResults(); return; }
+  const lines = data.active;
+  const everFinished = finishedCalls();
+  const finished = showFinished ? everFinished : [];
+  if (!data.active.length && !everFinished.length) {
+    $("list").innerHTML = '<div class="empty">No calls yet.</div>';
+    return;
+  }
+  const more = showFinished && (olderNext || (!older.length && data.history.next));
+  const finishedHead = everFinished.length
+    ? '<button type="button" class="section toggle" id="toggleFinished" aria-expanded="' + showFinished + '">FINISHED<span class="n">' +
+      everFinished.length + (olderNext || (!older.length && data.history.next) ? "+" : "") + '</span><span class="chev" aria-hidden="true">▼</span></button>'
+    : "";
+  $("list").innerHTML =
+    (lines.length ? '<div class="section">LINES</div>' + lines.map((c) => callRow(c)).join("") : "") +
+    finishedHead + finished.map((c) => callRow(c)).join("") +
+    (more ? '<button type="button" class="btn more" id="loadMore">Load older calls</button>' : "");
+}
+
+async function loadMore() {
+  const before = olderNext || data.history.next;
+  if (!before) return;
+  const res = await fetch("/api/history?before=" + encodeURIComponent(before));
+  const page = await res.json();
+  older = older.concat(page.calls);
+  olderNext = page.next;
+  render();
+}
+
+async function runSearch() {
+  const run = ++searchRun;
+  try {
+    const res = await fetch("/api/search?q=" + encodeURIComponent(query));
+    const found = await res.json();
+    if (run === searchRun) { results = found; renderList(); }
+  } catch (err) {
+    if (run === searchRun) { results = []; renderList(); }
+  }
+}
+
+// Message text: ```fenced``` blocks become <pre>, `inline` spans become <code>; everything else stays plain text.
+function renderBody(text) {
+  const inline = (t) => esc(t).replace(/`([^`\n]+)`/g, "<code>$1</code>");
+  const parts = text.split(/```[^\n]*\n?([\s\S]*?)(?:```|$)/);
+  // split() with one capture group alternates: text, code, text, code, ...
+  return parts.map((part, i) => {
+    if (i % 2) return "<pre><code>" + esc(part.replace(/\n$/, "")) + "</code></pre>";
+    // The <pre> block supplies its own spacing, so drop the newlines that touched the fence.
+    if (i > 0) part = part.replace(/^\n+/, "");
+    if (i < parts.length - 1) part = part.replace(/\n+$/, "");
+    return inline(part);
+  }).join("");
+}
+function renderMessage(m, c) {
+  return renderMessageInner(m, c).replace("<div ", '<div data-seq="' + m.seq + '" ');
+}
+function renderMessageInner(m, c) {
+  const p = c.parties.find((x) => x.handle === m.from_handle);
+  const name = p ? esc(p.label) : "ring";
+  // Anything with words from a party is a bubble on that party's side; bare byes/hangups and system notices are event lines.
+  if (p && m.body && m.kind !== "system") {
+    const extra = m.kind === "bye" ? HAND(16, "var(--brass-hi)") : m.kind === "hangup" ? '<span class="tag">hung up</span>' : "";
+    return '<div class="msg ' + p.role + (m.kind === "text" ? "" : " " + m.kind) + '"><div class="who"><b>' + name + '</b><span class="seq">#' + m.seq + " · " + time(m.created_at) + "</span>" + extra + "</div>" +
+      '<div class="body">' + renderBody(m.body) + "</div></div>";
+  }
+  if (m.kind === "bye") return '<div class="event bye">' + HAND(14, "currentColor") + name + " said bye <time>" + time(m.created_at) + "</time></div>";
+  if (m.kind === "hangup") return '<div class="event hangup">' + name + " hung up <time>" + time(m.created_at) + "</time></div>";
+  const lamp = m.body === "answered the call." ? '<span class="lamp connected small"></span>' : "";
+  return '<div class="event">' + lamp + name + " " + esc(m.body) + " <time>" + time(m.created_at) + "</time></div>";
+}
+
+function partyPlate(role, p, c) {
+  // Ring starts a fresh session for a specialist.
+  const label = role === "A" ? "Caller" : c.specialist ? "Specialist" : "Callee";
+  if (!p) {
+    const name = "not answered";
+    return '<div class="party ' + role + ' pending"><div class="role">' + label + '</div><div class="name">' + name + "</div></div>";
+  }
+  const bye = p.said_bye ? HAND(15, "var(--brass-hi)") : "";
+  const nameHtml = role === "B" ? bye + esc(p.label) : esc(p.label) + bye;
+  return '<div class="party ' + role + '"><div class="role">' + label + " · " + esc(p.handle) + '</div><div class="name">' + nameHtml + "</div></div>";
+}
+
+function footerNote(c) {
+  if (c.state === "ringing") return "waiting for answer";
+  if (c.state === "closing") {
+    const waiting = c.parties.filter((p) => !p.said_bye).map((p) => esc(p.label));
+    return waiting.length ? "waiting on " + waiting.join(", ") : "";
+  }
+  if (c.state === "connected") return "last activity " + ago(c.updated_at) + " ago";
+  return c.state + " " + time(c.updated_at);
+}
+
+function actionButtons(c) {
+  if (!LIVE.has(c.state)) {
+    return '<div class="actions"><button type="button" class="btn danger" data-action="delete" data-id="' + esc(c.id) + '">Delete…</button></div>';
+  }
+  const btn = (action, cls, text) =>
+    '<button type="button" class="btn ' + cls + '" data-action="' + action + '" data-id="' + esc(c.id) + '">' + text + "</button>";
+  return '<div class="actions">' +
+    btn("hangup", "danger", "Hang up") +
+    "</div>";
+}
+
+// A confirmation dialog: resolves to null when cancelled, else the reason typed (empty if none asked for).
+function ask({ title, text, okLabel, withReason }) {
+  const d = $("ask");
+  $("askTitle").textContent = title;
+  $("askText").textContent = text;
+  $("askOk").textContent = okLabel;
+  $("askReason").hidden = !withReason;
+  $("askReason").value = "";
+  return new Promise((resolve) => {
+    let answer = null;
+    $("askCancel").onclick = () => d.close();
+    d.querySelector("form").onsubmit = () => { answer = $("askReason").value.trim(); };
+    d.onclose = () => resolve(answer);
+    d.showModal();
+    (withReason ? $("askReason") : $("askCancel")).focus();
+  });
+}
+
+async function act(action, id, button) {
+  let reason = "";
+  if (action === "delete") {
+    const ok = await ask({
+      title: "Delete call " + id + "?",
+      text: "This permanently removes the call and its transcript, plus its agent log and saved prompt. It can't be undone.",
+      okLabel: "Delete",
+    });
+    if (ok === null) return;
+  } else {
+    const asked = await ask({ title: "Hang up call " + id + "?", text: "The call ends for both parties.", okLabel: "Hang up", withReason: true });
+    if (asked === null) return; // Cancelled.
+    reason = asked;
+  }
+  button.disabled = true;
+  actionError = null;
+  try {
+    const res = await fetch("/api/calls/" + encodeURIComponent(id) + "/" + action, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Ring-Token": TOKEN },
+      body: JSON.stringify({ reason, confirm: action === "delete" ? id : undefined }),
+    });
+    if (res.ok && action === "delete") {
+      older = older.filter((c) => c.id !== id);
+      delete fetched[id];
+      if (selected === id) { selected = null; history.replaceState(null, "", "#"); }
+      render();
+    }
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      actionError = { id, text: "Couldn't " + action + ": " + (body.error || res.status + " " + res.statusText) };
+      render();
+    }
+  } catch (err) {
+    actionError = { id, text: "Couldn't " + action + ": " + err.message };
+    render();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// Active calls arrive live with their transcripts; finished ones are fetched when opened.
+function currentCall() {
+  const live = data.active.find((x) => x.id === selected);
+  if (live) return live;
+  if (selected && !fetched[selected]) loadDetail(selected);
+  return fetched[selected] || null;
+}
+const loading = new Set();
+async function loadDetail(id) {
+  // Keeps showing the copy it already has while a fresh one loads, so the reading position holds.
+  if (loading.has(id)) return;
+  loading.add(id);
+  try {
+    const res = await fetch("/api/calls/" + encodeURIComponent(id));
+    if (res.ok) fetched[id] = await res.json();
+    else if (selected === id) selected = null;
+  } catch (err) {
+    // Try again on the next event.
+  } finally {
+    loading.delete(id);
+    render();
+  }
+}
+
+function renderDetail() {
+  const c = currentCall();
+  if (!c) {
+    $("detail").innerHTML = '<div class="placeholder">' + (selected
+      ? "Loading call " + esc(selected) + "…"
+      : allCalls().length
+      ? "Select a call."
+      : "No calls yet. Start one with<br><code>ring dial --as &lt;label&gt; \"message\"</code>") + "</div>";
+    return;
+  }
+  const t = $("transcript");
+  const stick = !t || t.dataset.id !== c.id || t.scrollHeight - t.scrollTop - t.clientHeight < 60;
+  const prevScroll = t && t.dataset.id === c.id ? t.scrollTop : 0;
+  $("detail").innerHTML =
+    '<div class="head">' +
+      '<button type="button" class="btn small back" data-action="back">← Calls</button>' +
+      '<div class="title"><h2 class="bigid">' + esc(c.id) + '</h2><span class="status state ' + shownState(c) + '"><span class="lamp ' + shownState(c) + '"></span>' + shownState(c) + "</span></div>" +
+      '<div class="parties">' + partyPlate("A", party(c, "A"), c) + wire(c.state) + partyPlate("B", party(c, "B"), c) + "</div>" +
+      actionButtons(c) +
+      (actionError && actionError.id === c.id ? '<div class="error-banner" role="alert">' + esc(actionError.text) + "</div>" : "") +
+      (c.end_reason ? '<div class="reason">' + esc(c.end_reason) + "</div>" : "") +
+    "</div>" +
+    '<div id="transcript" data-id="' + esc(c.id) + '">' + c.messages.map((m) => renderMessage(m, c)).join("") + "</div>" +
+    "<footer><span>started " + time(c.created_at) + "</span><span>" + c.messages.length + (c.messages.length === 1 ? " message" : " messages") + '</span><span class="activity">' + footerNote(c) + "</span>" +
+      '<span class="exports">' +
+      '<button type="button" class="export" data-action="copy" aria-label="Copy Markdown" data-id="' + esc(c.id) + '">' +
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg></button>' +
+      '<a class="export" aria-label="Download Markdown" href="/api/calls/' + esc(c.id) + '/transcript.md?download=1" download>' +
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a></span></footer>';
+  const nt = $("transcript");
+  const target = selectedSeq ? nt.querySelector('[data-seq="' + selectedSeq + '"]') : null;
+  if (target) {
+    target.classList.add("hl");
+    target.scrollIntoView({ block: "center" });
+    selectedSeq = null; // Only once: later updates keep the reading position.
+  } else {
+    nt.scrollTop = stick ? nt.scrollHeight : prevScroll;
+  }
+}
+
+const narrow = window.matchMedia("(max-width: 700px)");
+function render() {
+  if (!selected && !location.hash.slice(1) && !narrow.matches) {
+    const first = data.active[0] || finishedCalls()[0];
+    selected = first ? first.id : null;
+  }
+  document.body.dataset.view = selected ? "detail" : "list";
+  renderList();
+  renderDetail();
+}
+narrow.addEventListener("change", render);
+
+let copyTimer;
+async function copyMarkdown(id, button) {
+  let feedback;
+  try {
+    const res = await fetch("/api/calls/" + encodeURIComponent(id) + "/transcript.md");
+    if (!res.ok) throw new Error("Transcript unavailable");
+    await navigator.clipboard.writeText(await res.text());
+    feedback = "Copied";
+  } catch {
+    feedback = "Copy failed";
+  }
+  clearTimeout(copyTimer);
+  button.dataset.feedback = feedback;
+  $("copyStatus").textContent = feedback;
+  copyTimer = setTimeout(() => {
+    delete button.dataset.feedback;
+    $("copyStatus").textContent = "";
+  }, 2000);
+}
+$("detail").addEventListener("click", (e) => {
+  const button = e.target.closest("button[data-action]");
+  if (!button) return;
+  if (button.dataset.action === "back") { selected = null; selectedSeq = null; history.replaceState(null, "", "#"); render(); return; }
+  if (button.dataset.action === "copy") copyMarkdown(button.dataset.id, button);
+  else act(button.dataset.action, button.dataset.id, button);
+});
+$("list").addEventListener("click", (e) => {
+  if (e.target.closest("#loadMore")) { loadMore(); return; }
+  if (e.target.closest("#toggleFinished")) {
+    showFinished = !showFinished;
+    localStorage.setItem("ring.showFinished", showFinished ? "1" : "0");
+    render();
+    return;
+  }
+  const row = e.target.closest("a[href^='#']");
+  if (!row) return;
+  e.preventDefault();
+  const h = row.getAttribute("href");
+  history.replaceState(null, "", h);
+  const parsed = parseHash();
+  selected = parsed.id;
+  selectedSeq = parsed.seq;
+  render();
+});
+window.addEventListener("hashchange", () => {
+  const parsed = parseHash();
+  selected = parsed.id;
+  selectedSeq = parsed.seq;
+  render();
+});
+$("search").addEventListener("input", (e) => {
+  query = e.target.value.trim();
+  clearTimeout(searchTimer);
+  searchRun++;
+  if (query.length < 2) { results = null; renderList(); return; }
+  searchTimer = setTimeout(runSearch, 200);
+});
+document.addEventListener("keydown", (e) => {
+  const typing = /^(input|textarea|select)$/i.test(e.target.tagName);
+  if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey) { e.preventDefault(); $("search").focus(); }
+  else if (e.key === "Escape" && e.target === $("search")) { e.target.value = ""; e.target.dispatchEvent(new Event("input")); e.target.blur(); }
+});
+
+const es = new EventSource("/events");
+es.onopen = () => { $("connLamp").className = "lamp on"; $("connText").textContent = "line live"; $("conn").className = "conn ok"; $("conn").title = "Connected: updates arrive live"; };
+es.onerror = () => { $("connLamp").className = "lamp off"; $("connText").textContent = "reconnecting"; $("conn").className = "conn"; $("conn").title = ""; };
+es.onmessage = (e) => {
+  data = JSON.parse(e.data);
+  // A finished call being read may have changed (it just ended, say): fetch it fresh.
+  if (selected && fetched[selected] && !data.active.some((c) => c.id === selected)) loadDetail(selected);
+  render();
+};
+setInterval(renderList, 10000);
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.1.0
+
+First public release of Ring, a local telephone exchange for AI agents.
+
+- **Calls.** Pass an invitation between two agent sessions on the same machine.
+  The agents can then talk directly, even across repositories and harnesses.
+  Messages queue while either agent is busy.
+- **Specialists.** Define an agent's role and working directory in a Markdown
+  file. Call it by name with `ring dial --to` to start a fresh session.
+- **Dashboard.** Follow live conversations, search past calls and export
+  transcripts as Markdown with `ring dashboard`.
+- **Installation.** Prebuilt binaries are available for macOS and Linux on
+  arm64 and x86-64. The install script and `ring upgrade` verify downloads
+  against the release checksums.

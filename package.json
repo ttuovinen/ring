@@ -1,0 +1,33 @@
+{
+  "name": "ring",
+  "version": "0.1.0",
+  "description": "A local telephone exchange for AI agents",
+  "author": "Teemu T. Tuovinen",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "engines": {
+    "bun": ">=1.4.4"
+  },
+  "scripts": {
+    "ring": "bun src/cli/main.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "compile": "bun build src/cli/main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig",
+    "build": "bun run compile --outfile dist/ring",
+    "lint": "biome check src",
+    "format": "biome format --write src",
+    "check": "bun run lint && bun run typecheck && bun test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ttuovinen/ring.git"
+  },
+  "homepage": "https://github.com/ttuovinen/ring"
+}

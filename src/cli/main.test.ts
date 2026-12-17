@@ -1,0 +1,246 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+let dir: string;
+let env: Record<string, string | undefined>;
+const CLI = join(import.meta.dir, "..", "cli", "main.ts");
+
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "ring-cli-"));
+  env = { ...process.env, RING_DB: join(dir, "cli.db"), RING_WAIT_TIMEOUT: "0" };
+});
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+/**
+ * Read a process's stdout to the end. The first time `text` has appeared, call `then` (once) while
+ * the process is still running: for acting on what the process printed instead of sleeping.
+ */
+async function readAll(stream: ReadableStream<Uint8Array>, text: string, then: () => void): Promise<string> {
+  const decoder = new TextDecoder();
+  let seen = "";
+  let acted = false;
+  for await (const chunk of stream) {
+    seen += decoder.decode(chunk, { stream: true });
+    if (!acted && seen.includes(text)) {
+      acted = true;
+      then();
+    }
+  }
+  return seen;
+}
+
+function ring(args: string[], stdin?: string) {
+  const p = Bun.spawnSync(["bun", CLI, ...args], { env, stdin: stdin === undefined ? "ignore" : Buffer.from(stdin) });
+  return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
+}
+
+test("two parties talk through the CLI", () => {
+  const dial = ring(["dial", "--as", "frontend", "--json", "Need", "the", "contract"]);
+  expect(dial.code).toBe(0);
+  const { call_id, handle: a } = JSON.parse(dial.out);
+
+  expect(a).toMatch(new RegExp(`^${call_id}A-[a-z0-9]{6}$`));
+  const answer = ring(["answer", call_id, "--as", "backend", "--json"]);
+  expect(answer.code).toBe(0);
+  const { handle: b, messages } = JSON.parse(answer.out);
+  expect(b).toMatch(new RegExp(`^${call_id}B-[a-z0-9]{6}$`));
+  expect(messages[0].body).toBe("Need the contract");
+
+  expect(ring(["say", b, "-"], "line one\nline two").code).toBe(0);
+  const wait = ring(["wait", a, "--timeout", "2"]);
+  expect(wait.code).toBe(0);
+  expect(wait.out).toContain("line one\nline two");
+
+  const quiet = ring(["wait", a, "--timeout", "0"]);
+  expect(quiet.code).toBe(0); // a quiet line isn't an error
+  expect(quiet.out).toContain("No reply yet");
+  expect(quiet.out).toContain(`ring wait ${a}`);
+  expect(ring(["bye", a, "--timeout", "0"]).code).toBe(0);
+  expect(ring(["bye", b, "--timeout", "0", "cheers"]).out).toContain("has ended");
+  expect(ring(["wait", a, "--timeout", "0"]).code).toBe(0); // reads B's bye
+  expect(ring(["wait", a, "--timeout", "0"]).code).toBe(0);
+  const over = ring(["wait", a, "--timeout", "0"]);
+  expect(over.code).toBe(0);
+  expect(over.out).toContain("is over");
+
+  const log = ring(["log", a]);
+  expect(log.out).toContain("ended");
+  expect(log.out).toContain(`backend (${call_id}B) said bye:\ncheers`);
+});
+
+test("\\n in argument text becomes a line break; stdin is verbatim", () => {
+  const { call_id, handle: a } = JSON.parse(ring(["dial", "--as", "x", "--json", "hi"]).out);
+  const b = JSON.parse(ring(["answer", call_id, "--as", "y", "--json"]).out).handle;
+  ring(["say", b, "line one\\n\\nline two, literal \\\\n kept"]);
+  ring(["say", b, "-"], "stdin keeps \\n as typed");
+  const msgs = JSON.parse(ring(["wait", a, "--timeout", "0", "--json"]).out).messages;
+  expect(msgs.filter((m: { kind: string }) => m.kind === "text").map((m: { body: string }) => m.body)).toEqual([
+    "line one\n\nline two, literal \\n kept",
+    "stdin keeps \\n as typed",
+  ]);
+});
+
+test("say sends and waits in one command; bye confirms and says how the call ends", async () => {
+  const { call_id, handle: a } = JSON.parse(ring(["dial", "--as", "x", "--json", "hi"]).out);
+  const b = JSON.parse(ring(["answer", call_id, "--as", "y", "--json"]).out).handle;
+
+  // B replies later, while A is waiting inside its say.
+  const proc = Bun.spawn(["bun", CLI, "say", a, "--timeout", "15", "Question?"], { env, stdout: "pipe" });
+  const out = await readAll(proc.stdout, "Waiting for the reply...", () => ring(["say", b, "Answer!"]));
+  expect(await proc.exited).toBe(0);
+  expect(out).toContain("Waiting for the reply...");
+  expect(out).toContain("Answer!");
+  expect(out).toContain(`ring say ${a} "<message>"`);
+  expect(out).not.toContain("--wait");
+
+  const quick = ring(["say", a, "--timeout", "0", "Anyone?"]); // act, return at once
+  expect(quick.code).toBe(0);
+  expect(quick.out).toContain("Sent message");
+  expect(quick.out).not.toContain("ring wait");
+
+  const waited = ring(["say", a, "--timeout", "0.2", "Still there?"]);
+  expect(waited.out).toContain("No reply yet");
+  expect(waited.out).toContain(`Keep waiting: ring wait ${a}`); // not "say again"
+  expect(JSON.parse(ring(["say", a, "--timeout", "0", "--json", "Hello?"]).out)).toMatchObject({
+    call_id,
+    reopened: false,
+  });
+
+  const bye = ring(["bye", a, "--timeout", "0"]);
+  expect(bye.out).toContain("You said bye. The call ends when");
+  expect(bye.out).toContain("or after 30s");
+  expect(ring(["say", a, "--timeout", "abc", "x"]).err).toContain("--timeout must be");
+});
+
+test("wait hints keep the chosen timeout", () => {
+  const { handle: a } = JSON.parse(ring(["dial", "--as", "x", "--json", "hi"]).out);
+  const p = Bun.spawnSync(["bun", CLI, "wait", a, "--timeout", "0"], { env: { ...env, RING_WAIT_TIMEOUT: undefined } });
+  expect(p.exitCode).toBe(0);
+  expect(p.stdout.toString()).toContain(`Keep waiting: ring wait ${a} --timeout 0`);
+  expect(p.stdout.toString()).toContain("Nobody has answered yet");
+});
+
+test("what was printed before a wait survives the process being killed", async () => {
+  const { call_id, handle: a } = JSON.parse(ring(["dial", "--as", "x", "--json", "hi"]).out);
+  ring(["answer", call_id, "--as", "y"]);
+  const proc = Bun.spawn(["bun", CLI, "say", a, "--timeout", "30", "Question?"], { env, stdout: "pipe" });
+  // Once it is sent and waiting, kill it: the output so far must already have reached us.
+  const out = await readAll(proc.stdout, "Waiting for the reply...", () => proc.kill("SIGKILL"));
+  expect(out).toContain("Sent message");
+  expect(out).toContain("Waiting for the reply...");
+});
+
+test("help only in command position; -- lets messages start with a dash", () => {
+  const { call_id, handle: a } = JSON.parse(ring(["dial", "--as", "x", "--json", "hi"]).out);
+  const r = ring(["say", a, "-h"]);
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("Unknown option '-h'");
+  expect(ring(["say", a, "--", "--force is needed", "-h"]).code).toBe(0);
+  expect(ring(["operator", "log", call_id]).out).toContain("--force is needed -h");
+  expect(ring(["wait", "--help"]).out).toStartWith("ring ");
+});
+
+test("reading other calls needs the operator commands", () => {
+  const { call_id, handle: a } = JSON.parse(ring(["dial", "--as", "x", "--json", "hi"]).out);
+  // Agent-facing errors never point at human-only commands.
+  expect(ring(["status"]).err).not.toContain("operator");
+  expect(ring(["log", call_id]).err).not.toContain("operator");
+  expect(ring(["log", call_id]).err).toContain("full handle");
+  expect(ring(["log", `${call_id}A`]).err).toContain("needs its secret part");
+  expect(ring(["log", a]).out).toContain(`Call ${call_id}`);
+  expect(ring(["operator", "status"]).out).toContain(call_id);
+  expect(ring(["operator", "hangup", call_id, "test"]).out).toContain(`Hung up call ${call_id}`);
+  expect(ring(["operator", "frobnicate"]).err).toContain("Unknown operator command");
+});
+
+test("operators can recover a handle by public ID, and no other view discloses secrets", () => {
+  const { call_id, handle: a } = JSON.parse(ring(["dial", "--as", "x", "--json", "hi"]).out);
+  const b = JSON.parse(ring(["answer", call_id, "--as", "y", "--json"]).out).handle as string;
+  const secrets = [a, b].map((h) => h.split("-")[1]!);
+
+  const recovered = ring(["operator", "handle", `${call_id}A`]);
+  expect(recovered.out).toContain(a);
+  expect(JSON.parse(ring(["operator", "handle", `${call_id}B`, "--json"]).out)).toEqual({
+    party: `${call_id}B`,
+    handle: b,
+  });
+  expect(ring(["operator", "handle", "0000A"]).err).toContain("No party");
+
+  ring(["say", b, "something"]);
+  const views = [
+    ring(["operator", "status", "--all"]).out,
+    ring(["operator", "status", "--all", "--json"]).out,
+    ring(["operator", "log", call_id]).out,
+    ring(["operator", "log", call_id, "--json"]).out,
+    ring(["log", a]).out.replaceAll(a, "<own>"),
+    ring(["log", `${call_id}A-wrongx`]).err,
+    ring(["directory"]).out,
+  ];
+  for (const view of views) for (const secret of secrets) expect(view).not.toContain(secret);
+});
+
+test("help is a short core plus topics", () => {
+  const core = ring(["help"]).out;
+  expect(core.split("\n").length).toBeLessThanOrEqual(40);
+  expect(core).toContain('ring say <handle> "<message>"');
+  expect(core).toContain("topics: messages, waiting, specialists, operator, all");
+  expect(ring(["help", "waiting"]).out).toContain("Exit codes");
+  expect(ring(["help", "messages"]).out).toContain("heredoc");
+  expect(ring(["operator", "--help"]).out).toStartWith("Operator commands");
+  expect(ring(["help", "all"]).out).toContain("Stuck calls");
+  expect(ring(["help", "directory"]).out).toStartWith("Specialists");
+  for (const cmd of ["dashboard", "cleanup"]) {
+    expect(ring(["help", cmd]).out).toStartWith("Operator commands");
+  }
+  expect(ring(["help", "nope"]).err).toContain('No help topic "nope"');
+});
+
+test("hints are full for the first exchange, then compact", () => {
+  const { call_id, handle: a } = JSON.parse(ring(["dial", "--as", "x", "--json", "q1"]).out);
+  const b = JSON.parse(ring(["answer", call_id, "--as", "y", "--json"]).out).handle;
+  ring(["say", b, "r1"]);
+  expect(ring(["wait", a, "--timeout", "0"]).out).toContain("Reply and wait for the answer:"); // first reply
+  ring(["say", a, "q2"]);
+  ring(["say", b, "r2"]);
+  const later = ring(["wait", a, "--timeout", "0"]).out;
+  expect(later).toContain(`Next: ring say ${a} "<message>" · or bye ${a} when you're done`);
+  expect(later).not.toContain("Reply and wait for the answer:");
+});
+
+test("errors exit 1 with a message", () => {
+  const r = ring(["answer", "0000"]);
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("No call with ID 0000");
+  expect(ring(["dial", "--bogus"]).code).toBe(1);
+  expect(ring(["frobnicate"]).err).toContain("Unknown command");
+});
+
+test("dial prints a line that works for an agent with no setup", () => {
+  const { call_id, handoff } = JSON.parse(ring(["dial", "--as", "x", "--json", "hi"]).out);
+  expect(handoff).toBe(`Answer ring call ${call_id}. Run \`ring help\` first.`);
+  const output = ring(["dial", "--as", "x", "hi"]).out;
+  const [share, secret] = output.split("--- Private");
+  expect(share).toContain("Before running another command");
+  expect(share).toContain("in a chat message");
+  expect(share).toMatch(/paste this line to the other agent:\n {2}Answer ring call \d{4}\. Run `ring help` first\./);
+  expect(share).not.toMatch(/\d+A-|ring wait/);
+  expect(secret).toContain("do not share");
+  expect(secret).toMatch(/Your handle: (\d+A-\w+)\nAfter sending the invitation in chat, run:\n {2}ring wait \1/);
+});
+
+test("an update lets the caller keep waiting while the other side investigates", () => {
+  const { call_id, handle: caller } = JSON.parse(ring(["dial", "--json", "What changed?"]).out);
+  const answer = ring(["answer", call_id]).out;
+  const callee = /Your private handle: (\S+)/.exec(answer)![1]!;
+  expect(answer).toContain(`ring say ${callee} --timeout 0`);
+  const update = ring(["say", callee, "--timeout", "0", "Checking the code."]);
+  expect(update.code).toBe(0);
+  expect(update.out).toContain("Sent message");
+  expect(update.out).not.toContain("ring wait");
+  expect(ring(["wait", caller]).out).toContain("Checking the code.");
+  expect(ring(["wait", caller]).out).toContain("The call is still open.");
+  ring(["say", callee, "We retry twice."]);
+  expect(ring(["wait", caller]).out).toContain("We retry twice.");
+});

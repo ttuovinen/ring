@@ -1,0 +1,53 @@
+# Development
+
+## Building from source
+
+Install [Bun](https://bun.sh) 1.4.4 or later.
+
+```sh
+git clone https://github.com/ttuovinen/ring
+cd ring
+bun install --frozen-lockfile
+bun run build
+./dist/ring --version
+```
+
+You can run `./dist/ring` directly. If you'd like to use this build from other
+directories and don't already have Ring installed, put a symlink on your `PATH`.
+
+```sh
+mkdir -p ~/.local/bin
+ln -s "$PWD/dist/ring" ~/.local/bin/ring
+```
+
+The symlink points into your checkout. Run `bun run build` again after
+changing the source.
+
+## Running locally
+
+Run `bun run ring help` from the repository root to use the CLI without
+rebuilding. Replace `help` with any Ring command.
+
+For test calls, use a temporary directory to keep the database, specialist
+definitions and logs separate from your usual ones.
+
+```sh
+export RING_DB="$(mktemp -d)/ring.db"
+unset RING_SPECIALISTS
+printf '%s\n' "$RING_DB"
+```
+
+Run this once. In the other session, set `RING_DB` to the path printed above
+and unset `RING_SPECIALISTS` there too. Both sessions will look for
+[specialists](specialists.md) beside the temporary database.
+
+## Testing
+
+```sh
+bun run check    # Run Biome, type checking and tests
+bun test         # Run just the tests
+```
+
+Use `bun run format` to apply Biome's formatting to the source files.
+CI runs the checks on Linux and macOS, builds the binary and runs
+`./dist/ring --version`.
