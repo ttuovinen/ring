@@ -10,6 +10,7 @@ import {
   type Party,
   RingError,
 } from "../core/index.ts";
+import { CALL_COLUMNS } from "../core/store.ts";
 
 // Read-only views for the operator's dashboard. Nothing here writes, so viewing a call never
 // changes a participant's cursor, activity or the call's state.
@@ -42,7 +43,9 @@ function withSummary(db: Database, calls: Call[]): CallListItem[] {
 /** Every open call (ringing included) with its transcript, however much history there is. */
 export function activeCalls(db: Database): CallDetail[] {
   const open = db
-    .query<Call, []>("SELECT * FROM calls WHERE state NOT IN ('ended', 'dropped') ORDER BY updated_at DESC, id DESC")
+    .query<Call, []>(
+      `SELECT ${CALL_COLUMNS} FROM calls WHERE state NOT IN ('ended', 'dropped') ORDER BY updated_at DESC, id DESC`,
+    )
     .all();
   return withSummary(db, open).map(({ message_count: _m, preview: _p, ...c }) => ({
     ...c,
@@ -69,7 +72,7 @@ export function historyPage(db: Database, opts: { before?: string; limit?: numbe
   }
   const rows = db
     .query<Call, [string, string, number]>(
-      `SELECT * FROM calls WHERE state IN ('ended', 'dropped') AND (updated_at < ?1 OR (updated_at = ?1 AND id < ?2))
+      `SELECT ${CALL_COLUMNS} FROM calls WHERE state IN ('ended', 'dropped') AND (updated_at < ?1 OR (updated_at = ?1 AND id < ?2))
        ORDER BY updated_at DESC, id DESC LIMIT ?3`,
     )
     .all(at, id, limit + 1);
@@ -103,7 +106,7 @@ export function searchCalls(db: Database, query: string, limit = 30): SearchHit[
   const like = likePattern(q);
   const calls = db
     .query<Call, [string, number]>(
-      `SELECT * FROM calls c WHERE c.id LIKE ?1 ESCAPE '\\' OR c.specialist LIKE ?1 ESCAPE '\\'
+      `SELECT ${CALL_COLUMNS} FROM calls c WHERE c.id LIKE ?1 ESCAPE '\\' OR c.specialist LIKE ?1 ESCAPE '\\'
          OR EXISTS (SELECT 1 FROM parties p WHERE p.call_id = c.id AND p.label LIKE ?1 ESCAPE '\\')
          OR EXISTS (SELECT 1 FROM messages m WHERE m.call_id = c.id AND m.body LIKE ?1 ESCAPE '\\')
        ORDER BY c.updated_at DESC, c.id DESC LIMIT ?2`,

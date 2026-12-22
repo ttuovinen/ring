@@ -8,6 +8,8 @@
   the caller's values from when it dialed. Setting them for other sessions no
   longer affects calls they didn't place. Calls already open get the defaults.
   This upgrades the database, so older versions of Ring will ask to be upgraded.
+- `--json` output no longer includes the unused `parent_call_id`, `depth` and
+  `approval` fields.
 - The dashboard no longer floods requests when its server is unreachable. Calls
   no longer go missing from the list after loading older ones.
 - A caller is told when a specialist's process is no longer running.

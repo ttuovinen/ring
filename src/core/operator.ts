@@ -2,7 +2,7 @@
 
 import type { Database } from "bun:sqlite";
 import { now } from "./clock.ts";
-import { assertOpen, endCall, getCall, getMessages, getParties, immediate } from "./store.ts";
+import { assertOpen, CALL_COLUMNS, endCall, getCall, getMessages, getParties, immediate } from "./store.ts";
 import type { Call, CallDetail, CallSummary } from "./types.ts";
 import { isFinal, RingError } from "./types.ts";
 
@@ -41,7 +41,7 @@ export function deleteCall(db: Database, callId: string): { deleted: string } {
 export function listCalls(db: Database, opts: { all?: boolean; limit?: number } = {}): CallSummary[] {
   const calls = db
     .query<Call & { message_count: number }, [number, number]>(
-      `SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.call_id = c.id) AS message_count
+      `SELECT ${CALL_COLUMNS}, (SELECT COUNT(*) FROM messages m WHERE m.call_id = c.id) AS message_count
        FROM calls c
        WHERE ?1 OR c.state NOT IN ('ended', 'dropped')
        ORDER BY c.updated_at DESC LIMIT ?2`,

@@ -79,8 +79,31 @@ export function generateCallId(db: Database): string {
   }
 }
 
+/**
+ * What a call looks like from outside: `--json` and the dashboard show exactly these. Listed rather
+ * than SELECT *, so a schema change never alters the output by accident. The type makes a missing
+ * field a compile error.
+ */
+const CALL_FIELDS: Record<keyof Call, true> = {
+  id: true,
+  state: true,
+  created_at: true,
+  updated_at: true,
+  end_reason: true,
+  specialist: true,
+  deadline_at: true,
+  agent_pid: true,
+  agent_started_at: true,
+  agent_exited_at: true,
+  closing_deadline_at: true,
+  max_duration_ms: true,
+  answer_timeout_ms: true,
+  idle_timeout_ms: true,
+};
+export const CALL_COLUMNS = Object.keys(CALL_FIELDS).join(", ");
+
 export function getCall(db: Database, callId: string): Call {
-  const call = db.query<Call, [string]>("SELECT * FROM calls WHERE id = ?").get(callId.trim());
+  const call = db.query<Call, [string]>(`SELECT ${CALL_COLUMNS} FROM calls WHERE id = ?`).get(callId.trim());
   if (!call) throw new RingError(`No call with ID ${callId}.`);
   return call;
 }

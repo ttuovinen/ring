@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { nowMs } from "./clock.ts";
-import { endCall, getParties, immediate } from "./store.ts";
+import { CALL_COLUMNS, endCall, getParties, immediate } from "./store.ts";
 import { CLOSING_MS, formatDuration } from "./time.ts";
 import type { Call, Party } from "./types.ts";
 
@@ -29,7 +29,9 @@ export function closingExpiry(db: Database, call: Call, atMs: number): { reason:
 
 /** Find open calls that have outlived the limits they were dialed with. Read-only. */
 export function findStuckCalls(db: Database, atMs = nowMs()): StuckCall[] {
-  const open = db.query<Call, []>("SELECT * FROM calls WHERE state IN ('ringing', 'connected', 'closing')").all();
+  const open = db
+    .query<Call, []>(`SELECT ${CALL_COLUMNS} FROM calls WHERE state IN ('ringing', 'connected', 'closing')`)
+    .all();
   const lastMessageBy = db.query<{ from_handle: string | null; last: string }, [string]>(
     "SELECT from_handle, MAX(created_at) AS last FROM messages WHERE call_id = ? GROUP BY from_handle",
   );

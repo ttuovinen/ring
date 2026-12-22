@@ -165,6 +165,18 @@ test("listCalls hides finished calls unless asked", () => {
   expect(ring.listCalls(db, { all: true })).toHaveLength(2);
 });
 
+test("calls have the same documented fields wherever they are read", () => {
+  db.exec("ALTER TABLE calls ADD COLUMN internal TEXT"); // A new column doesn't leak into the output.
+  const { call } = ring.dial(db, "x", "hi");
+  const fields = [
+    ...["agent_exited_at", "agent_pid", "agent_started_at", "answer_timeout_ms", "closing_deadline_at", "created_at"],
+    ...["deadline_at", "end_reason", "id", "idle_timeout_ms", "max_duration_ms", "specialist", "state", "updated_at"],
+  ];
+  expect(Object.keys(call).sort()).toEqual(fields);
+  const [listed] = ring.listCalls(db);
+  expect(Object.keys(listed!).sort()).toEqual([...fields, "message_count", "parties"].sort());
+});
+
 // --- Stuck calls -------------------------------------------------------------
 
 const H = 3_600_000;
