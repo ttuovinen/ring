@@ -13,6 +13,8 @@
   exports are unchanged.
 - `--json` output no longer includes the unused `parent_call_id`, `depth` and
   `approval` fields.
+- The dashboard sends only what changed instead of everything on each update. An
+  open transcript grows in place, so your text selection and position survive.
 - The dashboard no longer floods requests when its server is unreachable. Calls
   no longer go missing from the list after loading older ones.
 - A caller is told when a specialist's process is no longer running.

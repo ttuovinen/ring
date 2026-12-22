@@ -274,6 +274,9 @@ export function countWakingUnread(db: Database, handle: string): number {
     .get(handle)!.n;
 }
 
-export function getMessages(db: Database, callId: string): Message[] {
-  return db.query<Message, [string]>(`${MESSAGE_SELECT} WHERE m.call_id = ? ORDER BY m.seq`).all(callId);
+/** A call's messages in order, from the start or only those after `afterSeq`. */
+export function getMessages(db: Database, callId: string, afterSeq = 0): Message[] {
+  return db
+    .query<Message, [string, number]>(`${MESSAGE_SELECT} WHERE m.call_id = ? AND m.seq > ? ORDER BY m.seq`)
+    .all(callId, afterSeq);
 }

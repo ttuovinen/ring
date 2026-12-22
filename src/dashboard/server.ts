@@ -1,18 +1,9 @@
 import type { Database } from "bun:sqlite";
 import { callDetail, deleteCall, operatorHangup, RingError, sweep } from "../core/index.ts";
 import { deleteCallFiles } from "../specialists/supervisor.ts";
-import { activeCalls, historyPage, searchCalls, transcriptMarkdown } from "./history.ts";
+import { dashboardState, trackChanges } from "./changes.ts";
+import { historyPage, searchCalls, transcriptMarkdown } from "./history.ts";
 import { DASHBOARD_HTML } from "./page.ts";
-
-/**
- * Serve the live dashboard on localhost. Pushes the active calls (with transcripts) and the
- * newest page of finished calls over server-sent events whenever any process commits to the
- * database (detected via PRAGMA data_version). Older history, search, single transcripts and
- * exports are fetched on demand. Reading never writes to the database.
- */
-export function dashboardState(db: Database) {
-  return { generated_at: new Date().toISOString(), active: activeCalls(db), history: historyPage(db, { limit: 50 }) };
-}
 
 /** Bun.serve, with a taken port reported plainly. */
 function serve(options: Parameters<typeof Bun.serve>[0] & { port: number }) {
@@ -26,7 +17,12 @@ function serve(options: Parameters<typeof Bun.serve>[0] & { port: number }) {
   }
 }
 
-/** See dashboardState. */
+/**
+ * Serve the live dashboard on localhost. A page gets a full snapshot over server-sent events when
+ * it connects, then only what changed whenever any process commits to the database (detected via
+ * PRAGMA data_version). Older history, search, single transcripts and exports are fetched on
+ * demand. Reading never writes to the database.
+ */
 export function startDashboard(db: Database, port = 7777) {
   // Operator actions (hang up, delete) need this per-run secret, which only the
   // dashboard page itself carries; other pages can't read it, so they can't act.
@@ -44,10 +40,13 @@ export function startDashboard(db: Database, port = 7777) {
       clients.delete(client);
     }
   };
-  const event = () => `data: ${JSON.stringify(dashboardState(db))}\n\n`;
+  const event = (data: unknown) => `data: ${JSON.stringify(data)}\n\n`;
+  const changes = trackChanges(db);
 
   const broadcast = () => {
-    const chunk = event();
+    const update = changes();
+    if (!update) return;
+    const chunk = event(update);
     for (const c of clients) send(c, chunk);
   };
 
@@ -89,8 +88,8 @@ export function startDashboard(db: Database, port = 7777) {
         lastVersion = version;
         return;
       }
-      lastVersion = version;
       broadcast();
+      lastVersion = version; // Only once sent: after a failed read, the next tick tries again.
     }),
     300,
   );
@@ -119,8 +118,10 @@ export function startDashboard(db: Database, port = 7777) {
       const stream = new ReadableStream<Uint8Array>({
         start(c) {
           controller = c;
+          // Bring everyone else up to date first, so later updates continue from this snapshot.
+          broadcast();
+          send(c, event(dashboardState(db)));
           clients.add(c);
-          send(c, event());
         },
         cancel() {
           clients.delete(controller);
