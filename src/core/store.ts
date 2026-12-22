@@ -56,9 +56,6 @@ export function baseHandle(handle: string): string {
   return handle.trim().split("-")[0]!.toUpperCase();
 }
 
-/** @deprecated name kept for callers that only need the public part. */
-export const normalizeHandle = baseHandle;
-
 const SECRET_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"; // No 0/o, 1/l/i lookalikes.
 
 export function newSecret(): string {
@@ -177,13 +174,29 @@ export function appendMessage(
   return next;
 }
 
-export function setState(db: Database, callId: string, state: CallState, endReason: string | null = null): void {
-  db.query("UPDATE calls SET state = ?, end_reason = ?, updated_at = ? WHERE id = ?").run(
+/**
+ * Move a call to a state. Only a closing call has a goodbye deadline, so any other state clears it.
+ * To finish a call with a note in its transcript, use endCall.
+ */
+export function setState(
+  db: Database,
+  callId: string,
+  state: CallState,
+  opts: { endReason?: string; closingDeadline?: string } = {},
+): void {
+  db.query("UPDATE calls SET state = ?, end_reason = ?, closing_deadline_at = ?, updated_at = ? WHERE id = ?").run(
     state,
-    isFinal(state) ? endReason : null,
+    isFinal(state) ? (opts.endReason ?? null) : null,
+    state === "closing" ? (opts.closingDeadline ?? null) : null,
     now(),
     callId,
   );
+}
+
+/** Finish a call on ring's own account, telling both sides why. Call inside a transaction. */
+export function endCall(db: Database, callId: string, state: "ended" | "dropped", reason: string): void {
+  appendMessage(db, callId, null, "system", `${state} the call: ${reason}.`);
+  setState(db, callId, state, { endReason: reason });
 }
 
 /** Record that a party is still on the line. */

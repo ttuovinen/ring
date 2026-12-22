@@ -1,7 +1,15 @@
 import type { Database } from "bun:sqlite";
-import { deleteCall, operatorHangup, RingError, sweep, type Timeouts, timeoutsFromEnv } from "../core/index.ts";
+import {
+  callDetail,
+  deleteCall,
+  operatorHangup,
+  RingError,
+  sweep,
+  type Timeouts,
+  timeoutsFromEnv,
+} from "../core/index.ts";
 import { deleteCallFiles } from "../specialists/supervisor.ts";
-import { activeCalls, callWithMessages, historyPage, searchCalls, transcriptMarkdown } from "./history.ts";
+import { activeCalls, historyPage, searchCalls, transcriptMarkdown } from "./history.ts";
 import { DASHBOARD_HTML } from "./page.ts";
 
 /**
@@ -149,7 +157,7 @@ export function startDashboard(db: Database, port = 7777, timeouts: Timeouts = t
       if (pathname === "/api/search") return Response.json(searchCalls(db, url.searchParams.get("q") ?? ""));
       const one = /^\/api\/calls\/(\d+)(\/transcript\.md)?$/.exec(pathname);
       if (!one) return null;
-      if (!one[2]) return Response.json(callWithMessages(db, one[1]!));
+      if (!one[2]) return Response.json(callDetail(db, one[1]!));
       const headers: Record<string, string> = {
         "Content-Type": "text/markdown; charset=utf-8",
       };

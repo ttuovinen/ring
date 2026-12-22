@@ -118,5 +118,3 @@ export function answer(
     return { call: getCall(db, call.id), handle, messages };
   });
 }
-
-// Operator actions: for the human running ring (CLI `operator` commands, dashboard).

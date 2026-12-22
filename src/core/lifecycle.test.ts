@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "./db.ts";
 import * as ring from "./index.ts";
+import { takeUnread } from "./store.ts";
 
 let db: Database;
 let dir: string;
@@ -26,7 +27,7 @@ afterEach(() => {
 function connected() {
   const { call, handle: a } = ring.dial(db, "frontend", "hi");
   const { handle: b } = ring.answer(db, call.id, "backend");
-  ring.takeUnread(db, a);
+  takeUnread(db, a);
   return { id: call.id, a, b };
 }
 const bodies = (ms: ring.Message[]) => ms.map((m) => m.body);
@@ -40,7 +41,7 @@ test("say with unread ordinary text sends and delivers the earlier messages", ()
   expect(r).toMatchObject({ sent: true, withheld: null });
   expect(bodies(r.pending)).toEqual(["answer #3"]);
   expect(r.pending.every((m) => m.seq < r.seq!)).toBe(true);
-  expect(ring.takeUnread(db, a)).toEqual([]); // already delivered, not repeated
+  expect(takeUnread(db, a)).toEqual([]); // already delivered, not repeated
 });
 
 test("say with an unread goodbye is withheld and shows the goodbye", () => {
@@ -121,7 +122,7 @@ test("a partial log never advances the cursor past unseen incoming messages", ()
   expect(bodies(tail.messages)).toEqual(["m4"]);
   expect(tail.cursor).toBe(unreadBefore); // m1..m3 are unseen, so nothing advances
   expect(tail.gap).toMatchObject({ unread_count: 3 });
-  expect(bodies(ring.takeUnread(db, a))).toEqual(["m1", "m2", "m3", "m4"]); // repetition, not a silent skip
+  expect(bodies(takeUnread(db, a))).toEqual(["m1", "m2", "m3", "m4"]); // repetition, not a silent skip
 });
 
 test("--after shows later messages and advances only as far as it can", () => {
@@ -146,7 +147,6 @@ test("reading your log counts as activity; operator reads leave participant stat
   t += 60_000;
   const before = db.query("SELECT handle, last_read_seq, last_seen_at FROM parties ORDER BY handle").all();
   ring.callDetail(db, id);
-  ring.snapshot(db);
   ring.listCalls(db, { all: true });
   expect(db.query("SELECT handle, last_read_seq, last_seen_at FROM parties ORDER BY handle").all()).toEqual(before);
   ring.readLog(db, a);
@@ -173,7 +173,7 @@ test("a correction just before expiry reconnects the call; just after, it is ove
   ] as const) {
     const { id, a, b } = connected();
     ring.bye(db, a);
-    ring.takeUnread(db, b);
+    takeUnread(db, b);
     t += offset;
     if (ok) {
       expect(ring.say(db, b, "wait, a correction")).toMatchObject({ sent: true, reopened: true });
@@ -230,14 +230,15 @@ test("closing words and hangup reasons obey the byte limit", () => {
 
 // --- Operator actions ----------------------------------------------------------------
 
-test("a dropped call offers no operator actions, an open one offers hangup", () => {
-  const open = ring.dial(db, "frontend", "q");
-  expect(ring.operatorActions(open.call)).toEqual(["hangup"]);
-  ring.operatorHangup(db, open.call.id);
-  expect(ring.operatorActions(ring.getCall(db, open.call.id))).toEqual([]);
-  const cancelled = ring.dial(db, "frontend", "q");
-  ring.bye(db, cancelled.handle);
-  expect(ring.operatorActions(ring.getCall(db, cancelled.call.id))).toEqual([]);
+test("the operator can hang up a closing call once, which clears its goodbye deadline", () => {
+  const { id, a } = connected();
+  ring.bye(db, a);
+  expect(ring.operatorHangup(db, id).call).toMatchObject({ state: "dropped", closing_deadline_at: null });
+  expect(ring.getMessages(db, id).at(-1)).toMatchObject({
+    kind: "system",
+    body: "dropped the call: the operator hung up.",
+  });
+  expect(() => ring.operatorHangup(db, id)).toThrow(/is over/);
 });
 
 const target: ring.DialTarget = { name: "librarian", maxConcurrent: 5, maxDurationMs: 600_000 };
@@ -245,7 +246,6 @@ const target: ring.DialTarget = { name: "librarian", maxConcurrent: 5, maxDurati
 test("a specialist's execution budget starts when the call connects", () => {
   const { call } = ring.dial(db, "frontend", "q", target);
   expect(call.deadline_at).toBe(new Date(t + 600_000).toISOString());
-  expect(ring.operatorActions(call)).toEqual(["hangup"]);
 });
 
 test("upgrading backfills a specialist's budget from its old deadline", () => {

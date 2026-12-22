@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { nowMs } from "./clock.ts";
-import { appendMessage, getParties, immediate, setState } from "./store.ts";
+import { endCall, getParties, immediate } from "./store.ts";
 import type { Timeouts } from "./time.ts";
 import { CLOSING_MS, formatDuration, timeoutsFromEnv } from "./time.ts";
 import type { Call, Party } from "./types.ts";
@@ -83,17 +83,7 @@ export function sweep(db: Database, timeouts: Timeouts = timeoutsFromEnv(), atMs
   if (!findStuckCalls(db, timeouts, atMs).length) return [];
   return immediate(db, () => {
     const stuck = findStuckCalls(db, timeouts, atMs); // Re-check under the lock.
-    for (const s of stuck) {
-      db.query("UPDATE calls SET closing_deadline_at = NULL WHERE id = ?").run(s.call_id);
-      appendMessage(
-        db,
-        s.call_id,
-        null,
-        "system",
-        `${s.state === "ended" ? "ended" : "dropped"} the call: ${s.reason}.`,
-      );
-      setState(db, s.call_id, s.state, s.reason);
-    }
+    for (const s of stuck) endCall(db, s.call_id, s.state, s.reason);
     return stuck;
   });
 }
