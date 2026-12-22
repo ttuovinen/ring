@@ -330,14 +330,29 @@ function renderResults() {
         esc(m.before) + "<mark>" + esc(m.match) + "</mark>" + esc(m.after) + "</a>").join("")).join("");
 }
 
+// Replace an element's content only when it changed, and keep the keyboard focus where it was.
+const written = new WeakMap();
+function setHtml(el, html) {
+  if (written.get(el) === html) return;
+  written.set(el, html);
+  const focused = el.contains(document.activeElement) ? document.activeElement : null;
+  el.innerHTML = html;
+  if (!focused) return;
+  const same = focused.id ? "#" + focused.id
+    : focused.dataset.action ? '[data-action="' + focused.dataset.action + '"]'
+    : focused.hasAttribute("href") ? '[href="' + focused.getAttribute("href") + '"]'
+    : null;
+  if (same) el.querySelector(same)?.focus({ preventScroll: true });
+}
+
 function renderList() {
   renderCounts();
-  if (results) { $("list").innerHTML = renderResults(); return; }
+  if (results) { setHtml($("list"), renderResults()); return; }
   const lines = data.active;
   const everFinished = finishedCalls();
   const finished = showFinished ? everFinished : [];
   if (!data.active.length && !everFinished.length) {
-    $("list").innerHTML = '<div class="empty">No calls yet.</div>';
+    setHtml($("list"), '<div class="empty">No calls yet.</div>');
     return;
   }
   const more = showFinished && (olderNext || (!older.length && data.history.next));
@@ -345,10 +360,10 @@ function renderList() {
     ? '<button type="button" class="section toggle" id="toggleFinished" aria-expanded="' + showFinished + '">FINISHED<span class="n">' +
       everFinished.length + (olderNext || (!older.length && data.history.next) ? "+" : "") + '</span><span class="chev" aria-hidden="true">▼</span></button>'
     : "";
-  $("list").innerHTML =
+  setHtml($("list"),
     (lines.length ? '<div class="section">LINES</div>' + lines.map((c) => callRow(c)).join("") : "") +
     finishedHead + finished.map((c) => callRow(c)).join("") +
-    (more ? '<button type="button" class="btn more" id="loadMore">Load older calls</button>' : "");
+    (more ? '<button type="button" class="btn more" id="loadMore">Load older calls</button>' : ""));
 }
 
 let loadingMore = false, olderRun = 0; // olderRun changes when the older pages are discarded
@@ -444,10 +459,11 @@ function partyPlate(role, p, c) {
   return '<div class="party ' + role + '"><div class="role">' + label + " · " + esc(p.handle) + '</div><div class="name">' + nameHtml + "</div></div>";
 }
 
+// Plain text, not HTML.
 function footerNote(c) {
   if (c.state === "ringing") return "waiting for answer";
   if (c.state === "closing") {
-    const waiting = c.parties.filter((p) => !p.said_bye).map((p) => esc(p.label));
+    const waiting = c.parties.filter((p) => !p.said_bye).map((p) => p.label);
     return waiting.length ? "waiting on " + waiting.join(", ") : "";
   }
   if (c.state === "connected") return "last activity " + ago(c.updated_at) + " ago";
@@ -539,7 +555,10 @@ async function loadDetail(id) {
   try {
     const res = await fetch("/api/calls/" + encodeURIComponent(id));
     if (res.ok) fetched[id] = await res.json();
-    else if (selected === id) selected = null;
+    else {
+      delete fetched[id];
+      if (selected === id) selected = null;
+    }
   } catch (err) {
     // The server is unreachable. Rendering now would ask again at once, in a tight loop; the next event retries.
     return;
@@ -549,43 +568,56 @@ async function loadDetail(id) {
   render();
 }
 
+// What the detail pane holds now. Messages are only ever added to a call, so an open transcript
+// grows in place: reading position, text selection and focus survive updates.
+let shown = null; // { id, seq }: the call, and the last message already in the transcript
+
 function renderDetail() {
   const c = currentCall();
   if (!c) {
-    $("detail").innerHTML = '<div class="placeholder">' + (selected
+    shown = null;
+    setHtml($("detail"), '<div class="placeholder">' + (selected
       ? "Loading call " + esc(selected) + "…"
       : allCalls().length
       ? "Select a call."
-      : "No calls yet. Start one with<br><code>ring dial --as &lt;label&gt; \"message\"</code>") + "</div>";
+      : "No calls yet. Start one with<br><code>ring dial --as &lt;label&gt; \"message\"</code>") + "</div>");
     return;
   }
-  const t = $("transcript");
-  const stick = !t || t.dataset.id !== c.id || t.scrollHeight - t.scrollTop - t.clientHeight < 60;
-  const prevScroll = t && t.dataset.id === c.id ? t.scrollTop : 0;
-  $("detail").innerHTML =
-    '<div class="head">' +
-      '<button type="button" class="btn small back" data-action="back">← Calls</button>' +
-      '<div class="title"><h2 class="bigid">' + esc(c.id) + '</h2><span class="status state ' + shownState(c) + '"><span class="lamp ' + shownState(c) + '"></span>' + shownState(c) + "</span></div>" +
-      '<div class="parties">' + partyPlate("A", party(c, "A"), c) + wire(c.state) + partyPlate("B", party(c, "B"), c) + "</div>" +
-      actionButtons(c) +
-      (actionError && actionError.id === c.id ? '<div class="error-banner" role="alert">' + esc(actionError.text) + "</div>" : "") +
-      (c.end_reason ? '<div class="reason">' + esc(c.end_reason) + "</div>" : "") +
-    "</div>" +
-    '<div id="transcript" data-id="' + esc(c.id) + '">' + c.messages.map((m) => renderMessage(m, c)).join("") + "</div>" +
-    "<footer><span>started " + time(c.created_at) + "</span><span>" + c.messages.length + (c.messages.length === 1 ? " message" : " messages") + '</span><span class="activity">' + footerNote(c) + "</span>" +
+  const opened = !shown || shown.id !== c.id;
+  if (opened) {
+    setHtml($("detail"),
+      '<div class="head" id="callHead"></div><div id="transcript" data-id="' + esc(c.id) + '"></div>' +
+      "<footer><span>started " + time(c.created_at) + '</span><span id="msgTotal"></span><span class="activity" id="activity"></span>' +
       '<span class="exports">' +
       '<button type="button" class="export" data-action="copy" aria-label="Copy Markdown" data-id="' + esc(c.id) + '">' +
         '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg></button>' +
       '<a class="export" aria-label="Download Markdown" href="/api/calls/' + esc(c.id) + '/transcript.md?download=1" download>' +
-        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a></span></footer>';
-  const nt = $("transcript");
-  const target = selectedSeq ? nt.querySelector('[data-seq="' + selectedSeq + '"]') : null;
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a></span></footer>');
+    shown = { id: c.id, seq: 0 };
+  }
+  const t = $("transcript");
+  const stick = opened || t.scrollHeight - t.scrollTop - t.clientHeight < 60;
+  setHtml($("callHead"),
+    '<button type="button" class="btn small back" data-action="back">← Calls</button>' +
+    '<div class="title"><h2 class="bigid">' + esc(c.id) + '</h2><span class="status state ' + shownState(c) + '"><span class="lamp ' + shownState(c) + '"></span>' + shownState(c) + "</span></div>" +
+    '<div class="parties">' + partyPlate("A", party(c, "A"), c) + wire(c.state) + partyPlate("B", party(c, "B"), c) + "</div>" +
+    actionButtons(c) +
+    (actionError && actionError.id === c.id ? '<div class="error-banner" role="alert">' + esc(actionError.text) + "</div>" : "") +
+    (c.end_reason ? '<div class="reason">' + esc(c.end_reason) + "</div>" : ""));
+  const added = c.messages.filter((m) => m.seq > shown.seq);
+  if (added.length) {
+    t.insertAdjacentHTML("beforeend", added.map((m) => renderMessage(m, c)).join(""));
+    shown.seq = added[added.length - 1].seq;
+  }
+  $("msgTotal").textContent = c.messages.length + (c.messages.length === 1 ? " message" : " messages");
+  $("activity").textContent = footerNote(c);
+  const target = selectedSeq ? t.querySelector('[data-seq="' + selectedSeq + '"]') : null;
   if (target) {
     target.classList.add("hl");
     target.scrollIntoView({ block: "center" });
     selectedSeq = null; // Only once: later updates keep the reading position.
-  } else {
-    nt.scrollTop = stick ? nt.scrollHeight : prevScroll;
+  } else if (stick) {
+    t.scrollTop = t.scrollHeight;
   }
 }
 
@@ -638,19 +670,17 @@ $("list").addEventListener("click", (e) => {
   const row = e.target.closest("a[href^='#']");
   if (!row) return;
   e.preventDefault();
-  const h = row.getAttribute("href");
-  history.replaceState(null, "", h);
+  history.replaceState(null, "", row.getAttribute("href"));
+  openFromHash();
+});
+function openFromHash() {
   const parsed = parseHash();
   selected = parsed.id;
   selectedSeq = parsed.seq;
+  for (const el of document.querySelectorAll("#transcript .hl")) el.classList.remove("hl");
   render();
-});
-window.addEventListener("hashchange", () => {
-  const parsed = parseHash();
-  selected = parsed.id;
-  selectedSeq = parsed.seq;
-  render();
-});
+}
+window.addEventListener("hashchange", openFromHash);
 $("search").addEventListener("input", (e) => {
   query = e.target.value.trim();
   clearTimeout(searchTimer);
@@ -667,15 +697,50 @@ document.addEventListener("keydown", (e) => {
 const es = new EventSource("/events");
 es.onopen = () => { $("connLamp").className = "lamp on"; $("connText").textContent = "line live"; $("conn").className = "conn ok"; $("conn").title = "Connected: updates arrive live"; };
 es.onerror = () => { $("connLamp").className = "lamp off"; $("connText").textContent = "reconnecting"; $("conn").className = "conn"; $("conn").title = ""; };
+// The first event of every connection is a full snapshot; the rest carry only what changed.
 es.onmessage = (e) => {
-  const next = JSON.parse(e.data);
-  keepPushedOff(data.history, next.history);
-  data = next;
-  // A finished call being read may have changed (it just ended, say): fetch it fresh.
-  if (selected && fetched[selected] && !data.active.some((c) => c.id === selected)) loadDetail(selected);
+  const event = JSON.parse(e.data);
+  if (event.type === "snapshot") applySnapshot(event);
+  else applyUpdate(event);
   render();
 };
-setInterval(renderList, 10000);
+const isActive = (id) => data.active.some((c) => c.id === id);
+function setHistory(next) {
+  keepPushedOff(data.history, next);
+  data.history = next;
+}
+function applySnapshot(next) {
+  const reading = data.active.find((c) => c.id === selected);
+  setHistory(next.history);
+  data.active = next.active;
+  if (!selected || isActive(selected)) return;
+  // The call being read finished while disconnected: keep showing it while the rest loads.
+  if (reading) fetched[selected] = reading;
+  if (fetched[selected]) loadDetail(selected);
+}
+function applyUpdate(update) {
+  for (const c of update.calls) {
+    const known = data.active.find((x) => x.id === c.id);
+    const had = known ? known.messages : [];
+    const last = had.length ? had[had.length - 1].seq : 0;
+    const merged = { ...c, messages: had.concat(c.messages.filter((m) => m.seq > last)) };
+    data.active = data.active.filter((x) => x.id !== c.id);
+    if (LIVE.has(c.state)) data.active.push(merged);
+    else if (known && c.id === selected) fetched[c.id] = merged; // Finished while being read: nothing left to load.
+  }
+  data.active = data.active.filter((c) => !update.gone.includes(c.id));
+  data.active.sort((a, b) => (a.updated_at === b.updated_at ? (a.id < b.id ? 1 : -1) : a.updated_at < b.updated_at ? 1 : -1));
+  if (!update.history) return;
+  setHistory(update.history);
+  // A finished call only changes by being deleted, perhaps from another tab: check the one being read.
+  if (selected && fetched[selected] && !isActive(selected) && !update.calls.some((c) => c.id === selected)) loadDetail(selected);
+}
+// "3m ago" goes stale without any event.
+setInterval(() => {
+  renderList();
+  const c = shown && currentCall();
+  if (c && c.id === shown.id) $("activity").textContent = footerNote(c);
+}, 10000);
 </script>
 </body>
 </html>

@@ -71,8 +71,8 @@ test("operator actions need the page's token and a same-origin request", async (
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { logPath, logsDir } from "../specialists/supervisor.ts";
+import { type DashboardSnapshot, type DashboardUpdate, dashboardState, trackChanges } from "./changes.ts";
 import { historyPage, searchCalls, transcriptMarkdown } from "./history.ts";
-import { dashboardState } from "./server.ts";
 
 function finishedCall(label: string, text: string) {
   const { call, handle: a } = ring.dial(db, label, text);
@@ -248,4 +248,81 @@ test("retrying a deleted call cleans up specialist files after a filesystem fail
   expect(existsSync(log)).toBe(false);
   expect(existsSync(prompt)).toBe(false);
   expect((await remove("0")).status).toBe(409);
+});
+
+test("updates carry only what changed, and heartbeats send nothing", () => {
+  const other = openDb(join(dir, "changes.db"));
+  try {
+    const changes = trackChanges(other);
+    expect(changes()).toBeNull();
+    const { call, handle: a } = ring.dial(other, "one", "first");
+    const quiet = ring.dial(other, "quiet", "untouched").call.id;
+    expect(
+      changes()!
+        .calls.map((c) => c.id)
+        .sort(),
+    ).toEqual([call.id, quiet].sort());
+    expect(changes()).toBeNull();
+
+    const { handle: b } = ring.answer(other, call.id, "two");
+    ring.say(other, b, "second");
+    const update = changes()!;
+    expect(update.calls.map((c) => c.id)).toEqual([call.id]);
+    expect(update.calls[0]!.messages.map((m) => m.body)).toEqual(["answered the call.", "second"]);
+    expect(update.history).toBeNull();
+
+    ring.readLog(other, a); // Read positions and activity are commits the page doesn't show.
+    expect(changes()).toBeNull();
+
+    ring.bye(other, b);
+    expect(changes()!.calls[0]).toMatchObject({ state: "closing" });
+    ring.say(other, a, "wait"); // withdraws the bye
+    ring.hangup(other, a, "done");
+    const last = changes()!;
+    expect(last.calls).toHaveLength(1);
+    expect(last.calls[0]).toMatchObject({ id: call.id, state: "dropped" });
+    expect(last.calls[0]!.messages.at(-1)).toMatchObject({ kind: "hangup", body: "done" });
+    expect(last.history!.calls.map((c) => c.id)).toEqual([call.id]);
+
+    ring.deleteCall(other, call.id);
+    expect(changes()).toMatchObject({ calls: [], gone: [], history: { calls: [] } });
+    ring.operatorHangup(other, quiet);
+    ring.deleteCall(other, quiet); // Finished and deleted between two updates.
+    expect(changes()).toMatchObject({ calls: [], gone: [quiet] });
+  } finally {
+    other.close();
+  }
+});
+
+test("a page gets a snapshot, then small updates", async () => {
+  const { call, handle: a } = ring.dial(db, "streamer", "x".repeat(20_000));
+  const stream = (await fetch(`${d.url}/events`)).body!.getReader();
+  const decoder = new TextDecoder();
+  let buffered = "";
+  const next = async (): Promise<{ event: DashboardSnapshot | DashboardUpdate; size: number }> => {
+    while (true) {
+      const end = buffered.indexOf("\n\n");
+      if (end >= 0) {
+        const block = buffered.slice(0, end);
+        buffered = buffered.slice(end + 2);
+        if (block.startsWith("data: ")) return { event: JSON.parse(block.slice(6)), size: block.length };
+      } else buffered += decoder.decode((await stream.read()).value, { stream: true });
+    }
+  };
+  const writer = openDb(join(dir, "d.db")); // data_version only notices other connections.
+  try {
+    const first = await next();
+    if (first.event.type !== "snapshot") throw new Error("expected a snapshot first");
+    expect(first.event.active.find((c) => c.id === call.id)!.messages).toHaveLength(1);
+    ring.say(writer, a, "short");
+    const second = await next();
+    if (second.event.type !== "update") throw new Error("expected an update");
+    expect(second.event).toMatchObject({ gone: [], history: null });
+    expect(second.event.calls[0]!.messages.map((m) => m.body)).toEqual(["short"]);
+    expect(second.size).toBeLessThan(2_000);
+  } finally {
+    await stream.cancel();
+    writer.close();
+    ring.operatorHangup(db, call.id);
+  }
 });
