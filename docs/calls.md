@@ -91,6 +91,10 @@ can't keep an abandoned call alive by sending more messages.
 - `RING_IDLE_TIMEOUT` limits inactivity for each participant.
 - `max_duration` limits the whole call in a [specialist's definition](specialists.md).
 
+The two variables are read from the caller's environment by `ring dial` and
+stay with that call. Setting them for the answering agent, the dashboard or
+`ring cleanup` has no effect.
+
 These settings accept durations such as `30m`, `12h` or `2d` (minimum `1m`),
 or `off` to disable a limit.
 

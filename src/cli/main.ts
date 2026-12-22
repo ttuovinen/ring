@@ -55,11 +55,10 @@ async function run(argv: string[]): Promise<number> {
   if (cmd === "upgrade") return await upgrade({ args }); // Needs no database either.
 
   const db = openDb();
-  const timeouts = ring.timeoutsFromEnv();
   // No daemon: every command tidies up stuck calls before doing its own work.
-  if (cmd !== "cleanup" && cmd !== "dashboard") ring.sweep(db, timeouts);
+  if (cmd !== "cleanup" && cmd !== "dashboard") ring.sweep(db);
 
-  const ctx: Ctx = { db, args, timeouts };
+  const ctx: Ctx = { db, args };
   const handler = COMMANDS[cmd];
   if (handler) return await handler(ctx);
   if (cmd === "status") {

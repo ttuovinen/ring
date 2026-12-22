@@ -4,6 +4,10 @@
 
 - Deleting a call right after hanging up no longer leaves its specialist's agent
   running.
+- `RING_ANSWER_TIMEOUT` and `RING_IDLE_TIMEOUT` now belong to the call: Ring keeps
+  the caller's values from when it dialed. Setting them for other sessions no
+  longer affects calls they didn't place. Calls already open get the defaults.
+  This upgrades the database, so older versions of Ring will ask to be upgraded.
 - The dashboard no longer floods requests when its server is unreachable. Calls
   no longer go missing from the list after loading older ones.
 - A caller is told when a specialist's process is no longer running.

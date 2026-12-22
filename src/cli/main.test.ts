@@ -236,6 +236,18 @@ test("ordinary mistakes get a plain message, not a stack trace", () => {
   expect(run("--version").code).toBe(0);
 });
 
+test("only the caller's timeouts govern a call", () => {
+  const as = (vars: Record<string, string>, ...args: string[]) =>
+    Bun.spawnSync(["bun", CLI, ...args], { env: { ...env, ...vars } }).stdout.toString();
+  const { handle } = JSON.parse(as({ RING_ANSWER_TIMEOUT: "2h", RING_IDLE_TIMEOUT: "off" }, "dial", "--json", "hi"));
+  as({ RING_ANSWER_TIMEOUT: "1m", RING_IDLE_TIMEOUT: "1m" }, "cleanup");
+  expect(JSON.parse(ring(["log", handle, "--json"]).out)).toMatchObject({
+    state: "ringing",
+    answer_timeout_ms: 7_200_000,
+    idle_timeout_ms: null,
+  });
+});
+
 test("text and --file together are refused, and nothing is sent", () => {
   const file = join(dir, "message.txt");
   writeFileSync(file, "from file");

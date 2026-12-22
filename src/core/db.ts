@@ -69,6 +69,13 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE calls RENAME COLUMN number TO specialist;
    DROP INDEX IF EXISTS calls_by_number;
    CREATE INDEX calls_by_specialist ON calls (specialist, state);`,
+  // 9: each call keeps the limits it was dialed with (null: off), so no other process's settings can
+  // drop it. Calls from before this get the defaults. Columns of features cut before 0.1.0 go.
+  `ALTER TABLE calls ADD COLUMN answer_timeout_ms INTEGER DEFAULT 86400000;
+   ALTER TABLE calls ADD COLUMN idle_timeout_ms INTEGER DEFAULT 86400000;
+   ALTER TABLE calls DROP COLUMN parent_call_id;
+   ALTER TABLE calls DROP COLUMN depth;
+   ALTER TABLE calls DROP COLUMN approval;`,
 ];
 
 /** The database's schema version. Refuses one this ring is too old to understand. */

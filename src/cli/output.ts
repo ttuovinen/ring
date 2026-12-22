@@ -12,9 +12,9 @@ export async function waitAndPrint(
   db: Database,
   handle: string,
   timeoutS: number,
-  opts: { json: boolean; timeouts: ring.Timeouts; jsonExtra?: Record<string, unknown> },
+  opts: { json: boolean; jsonExtra?: Record<string, unknown> },
 ): Promise<number> {
-  const r = await ring.wait(db, handle, timeoutS * 1000, undefined, opts.timeouts);
+  const r = await ring.wait(db, handle, timeoutS * 1000);
   const h = handle.trim();
   // The hint repeats the options the agent chose, so its next wait behaves the same.
   const flags = timeoutS !== defaultWaitSeconds() ? ` --timeout ${timeoutS}` : "";

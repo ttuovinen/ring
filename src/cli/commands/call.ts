@@ -7,7 +7,7 @@ import { BYE_WAIT_SECONDS, EXIT, need, out, parse, parseTimeout, partyName, prin
 import { nextSteps, printLog, waitAndPrint } from "../output.ts";
 
 export async function dial(ctx: Ctx): Promise<number> {
-  const { db, args, timeouts } = ctx;
+  const { db, args } = ctx;
   const { values, positionals } = parse(args, {
     as: { type: "string" },
     to: { type: "string" },
@@ -70,8 +70,7 @@ export async function dial(ctx: Ctx): Promise<number> {
       );
     out(lines.join("\n"));
   }
-  if (waits)
-    return await waitAndPrint(db, handle, timeoutS, { json: values.json === true, timeouts, jsonExtra: summary });
+  if (waits) return await waitAndPrint(db, handle, timeoutS, { json: values.json === true, jsonExtra: summary });
   return EXIT.ok;
 }
 
@@ -99,7 +98,7 @@ export async function answer(ctx: Ctx): Promise<number> {
 }
 
 export async function say(ctx: Ctx): Promise<number> {
-  const { db, args, timeouts } = ctx;
+  const { db, args } = ctx;
   const { values, positionals } = parse(args, {
     file: { type: "string" },
     timeout: { type: "string" },
@@ -135,7 +134,6 @@ export async function say(ctx: Ctx): Promise<number> {
     if (!values.json) out(`${earlier}Sent message #${seq} on call ${call.id}.${reopenNote} Waiting for the reply...\n`);
     return await waitAndPrint(db, handle, timeoutS, {
       json: values.json === true,
-      timeouts,
       jsonExtra: { call_id: call.id, seq, reopened, pending: said.pending },
     });
   }
@@ -149,16 +147,15 @@ export async function say(ctx: Ctx): Promise<number> {
 }
 
 export async function wait(ctx: Ctx): Promise<number> {
-  const { db, args, timeouts } = ctx;
+  const { db, args } = ctx;
   const { values, positionals } = parse(args, { timeout: { type: "string" } });
   return await waitAndPrint(db, need(positionals, 0, "handle"), parseTimeout(str(values.timeout)), {
     json: values.json === true,
-    timeouts,
   });
 }
 
 export async function bye(ctx: Ctx): Promise<number> {
-  const { db, args, timeouts } = ctx;
+  const { db, args } = ctx;
   const { values, positionals } = parse(args, { file: { type: "string" }, timeout: { type: "string" } });
   const handle = need(positionals, 0, "handle");
   const byeWaitS = parseTimeout(str(values.timeout), BYE_WAIT_SECONDS);
@@ -187,7 +184,7 @@ export async function bye(ctx: Ctx): Promise<number> {
     out(`${closing}You said bye. Call ${call.id} has ended.`);
   } else if (byeWaitS > 0) {
     // Listen for parting words or a correction, for at most the timeout; the 30s courtesy deadline still rules.
-    const r = await ring.wait(db, handle, byeWaitS * 1000, undefined, timeouts);
+    const r = await ring.wait(db, handle, byeWaitS * 1000);
     if (r.status === "messages") {
       out(`${formatMessages(r.messages)}\n\n---\n${nextSteps(db, handle)}`);
     } else {

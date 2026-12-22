@@ -257,6 +257,10 @@ test("upgrading backfills a specialist's budget from its old deadline", () => {
   old.exec("CREATE INDEX calls_by_number ON calls (number, state)");
   old.exec("ALTER TABLE calls DROP COLUMN max_duration_ms");
   old.exec("ALTER TABLE calls DROP COLUMN closing_deadline_at");
+  old.exec("ALTER TABLE calls DROP COLUMN answer_timeout_ms");
+  old.exec("ALTER TABLE calls DROP COLUMN idle_timeout_ms");
+  for (const cut of ["parent_call_id TEXT", "depth INTEGER NOT NULL DEFAULT 0", "approval TEXT"])
+    old.exec(`ALTER TABLE calls ADD COLUMN ${cut}`);
   old
     .query(
       "INSERT INTO calls (id, state, created_at, updated_at, number, deadline_at) VALUES ('9999','connected','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z','n','2026-01-01T00:10:00.000Z')",

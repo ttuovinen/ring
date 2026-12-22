@@ -54,7 +54,7 @@ export function formatAge(ms: number): string {
   return `${Math.floor(s / 86400)}d`;
 }
 
-/** Timeouts from $RING_ANSWER_TIMEOUT and $RING_IDLE_TIMEOUT. */
+/** The limits for a new call, from the caller's $RING_ANSWER_TIMEOUT and $RING_IDLE_TIMEOUT. */
 export function timeoutsFromEnv(env: Record<string, string | undefined> = process.env): Timeouts {
   const pick = (name: string, fallback: number) => (env[name] ? parseDuration(env[name]!) : fallback);
   return {

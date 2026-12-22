@@ -22,8 +22,7 @@ import {
   UNREAD_WHERE,
 } from "./store.ts";
 import { closingExpiry, sweep } from "./sweep.ts";
-import type { Timeouts } from "./time.ts";
-import { CLOSING_MS, formatAge, SECOND, timeoutsFromEnv } from "./time.ts";
+import { CLOSING_MS, formatAge, SECOND } from "./time.ts";
 import type { Call, Message, Party, WaitResult } from "./types.ts";
 import { isFinal, RingError } from "./types.ts";
 
@@ -290,13 +289,7 @@ export function readLog(db: Database, handle: string, opts: { last?: number; aft
  * Block until the other side writes, the call is over, or the timeout passes.
  * A timeout of 0 checks once without waiting.
  */
-export async function wait(
-  db: Database,
-  handle: string,
-  timeoutMs: number,
-  pollMs = 250,
-  timeouts: Timeouts = timeoutsFromEnv(),
-): Promise<WaitResult> {
+export async function wait(db: Database, handle: string, timeoutMs: number, pollMs = 250): Promise<WaitResult> {
   const party = getParty(db, handle);
   const deadline = Date.now() + timeoutMs;
   let lastHeartbeat = 0;
@@ -304,7 +297,7 @@ export async function wait(
     if (Date.now() - lastHeartbeat >= HEARTBEAT_MS) {
       // Waiting counts as being on the line; also clean up stuck calls while we're here.
       touch(db, party.handle);
-      sweep(db, timeouts);
+      sweep(db);
       lastHeartbeat = Date.now();
     }
     if (countWakingUnread(db, party.handle) > 0) {
