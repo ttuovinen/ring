@@ -71,17 +71,23 @@ const MIGRATIONS: string[] = [
    CREATE INDEX calls_by_specialist ON calls (specialist, state);`,
 ];
 
-function migrate(db: Database): void {
-  const version = () => db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
-  if (version() > MIGRATIONS.length) {
+/** The database's schema version. Refuses one this ring is too old to understand. */
+function schemaVersion(db: Database): number {
+  const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
+  if (version > MIGRATIONS.length) {
     throw new RingError(
-      `This database was written by a newer ring (schema ${version()}; this ring understands up to ${MIGRATIONS.length}). Run: ring upgrade`,
+      `This database was written by a newer ring (schema ${version}; this ring understands up to ${MIGRATIONS.length}). Run: ring upgrade`,
     );
   }
-  if (version() === MIGRATIONS.length) return;
+  return version;
+}
+
+/** Bring the schema up to date. Exported for tests. */
+export function migrate(db: Database): void {
+  if (schemaVersion(db) === MIGRATIONS.length) return;
   db.transaction(() => {
-    // Re-read inside the write lock: another process may have migrated meanwhile.
-    for (let v = version(); v < MIGRATIONS.length; v++) db.exec(MIGRATIONS[v]!);
+    // Re-check inside the write lock: another process, maybe a newer ring, may have migrated meanwhile.
+    for (let v = schemaVersion(db); v < MIGRATIONS.length; v++) db.exec(MIGRATIONS[v]!);
     db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`);
   }).immediate();
 }

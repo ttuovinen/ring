@@ -108,6 +108,13 @@ test("an open call stays visible after more than 100 finished calls, and history
   ring.operatorHangup(db, held);
 });
 
+test("a bad history limit falls back to the default", async () => {
+  for (const limit of ["abc", "1.5", ""]) {
+    const res = await fetch(`${d.url}/api/history?limit=${limit}`);
+    expect(res.status).toBe(200);
+  }
+});
+
 test("search covers participants, specialists, call IDs and message text, with highlightable excerpts", () => {
   const a = finishedCall("zebra-agent", "How does the quokka scheduler retry?");
 

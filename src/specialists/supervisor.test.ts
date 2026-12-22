@@ -12,6 +12,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openDb } from "../core/db.ts";
+import { deleteCall, operatorHangup } from "../core/index.ts";
 
 // End-to-end: real `dial --to`, a real detached supervisor, and scripted "agents" that use the CLI.
 
@@ -148,6 +150,38 @@ test("hanging up on a specialist stops its agent", async () => {
   });
   expect(text).toContain("agent exited");
   expect(text).toContain("agent exited (signal SIGTERM)");
+}, 30_000);
+
+test("deleting a call right after hanging up still stops its agent", async () => {
+  const { id } = dial("sleeper");
+  const log = join(dir, "ring.db.logs", `${id}.log`);
+  await until(() => (readFileSync(log, "utf8").includes("agent running") ? true : undefined));
+  const pid: number = detail(id).agent_pid;
+  const db = openDb(env.RING_DB);
+  try {
+    operatorHangup(db, id);
+    deleteCall(db, id);
+  } finally {
+    db.close();
+  }
+  const alive = () => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  try {
+    await until(() => (alive() ? undefined : true));
+    const text = await until(() => {
+      const t = readFileSync(log, "utf8");
+      return t.includes("agent exited") ? t : undefined;
+    });
+    expect(text).toContain("agent exited (signal SIGTERM)");
+    expect(text).not.toContain("error:");
+  } finally {
+    if (alive()) process.kill(-pid, "SIGKILL"); // Don't leave it behind if the test fails.
+  }
 }, 30_000);
 
 test("the prompt can be piped on stdin", async () => {

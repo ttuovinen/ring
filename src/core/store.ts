@@ -88,6 +88,12 @@ export function getCall(db: Database, callId: string): Call {
   return call;
 }
 
+/** True once a call has finished, or been deleted: nothing more can happen on it. */
+export function isCallOver(db: Database, callId: string): boolean {
+  const row = db.query<{ state: CallState }, [string]>("SELECT state FROM calls WHERE id = ?").get(callId);
+  return !row || isFinal(row.state);
+}
+
 const HANDLE_HINT = "Use the full handle that dial or answer gave you, e.g. 4721A-k3x9p2.";
 
 /** A party by its public handle, without checking the secret. For ring's own use. */

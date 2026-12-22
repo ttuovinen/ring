@@ -58,7 +58,8 @@ export interface HistoryPage {
 
 /** Finished calls, newest first, one bounded page at a time. */
 export function historyPage(db: Database, opts: { before?: string; limit?: number } = {}): HistoryPage {
-  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+  const wanted = opts.limit ?? 50;
+  const limit = Number.isInteger(wanted) ? Math.min(Math.max(wanted, 1), 200) : 50;
   let at = "9999";
   let id = "￿";
   if (opts.before) {

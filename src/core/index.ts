@@ -14,6 +14,7 @@ export {
   getMessages,
   getParties,
   getParty,
+  isCallOver,
   MAX_MESSAGE_BYTES,
   markReadUpTo,
   otherParty,

@@ -27,7 +27,7 @@ import {
   getParties,
   getParty,
   hangup,
-  isFinal,
+  isCallOver,
   leaveAfterBye,
   markReadUpTo,
   RingError,
@@ -212,8 +212,7 @@ export async function supervise(callId: string): Promise<number> {
     // Never leave a caller waiting on an agent that will not launch: end the call with the reason.
     const reason = `the supervisor failed: ${(err as Error).message}`;
     try {
-      const call = getCall(db, callId);
-      if (!isFinal(call.state)) hangup(db, calleeHandle(db, callId), reason);
+      if (!isCallOver(db, callId)) hangup(db, calleeHandle(db, callId), reason);
       if (out !== undefined) logSupervisor(out, reason);
     } catch {
       // The database itself is unusable; the sweep will close the call at its deadline.
@@ -236,7 +235,7 @@ async function superviseCall(db: Database, call: Call, out: number): Promise<num
   // One agent per call: a duplicate supervisor, or one that starts after a hangup, does nothing.
   if (!claimAgentStart(db, call.id)) {
     log(
-      isFinal(getCall(db, call.id).state)
+      isCallOver(db, call.id)
         ? "call is already over; not starting an agent"
         : "an agent was already started for this call; not starting another",
     );
@@ -244,7 +243,7 @@ async function superviseCall(db: Database, call: Call, out: number): Promise<num
   }
   const giveUp = (reason: string) => {
     log(reason);
-    if (!isFinal(getCall(db, call.id).state)) hangup(db, handle, reason);
+    if (!isCallOver(db, call.id)) hangup(db, handle, reason);
     return 1;
   };
 
@@ -269,7 +268,7 @@ async function superviseCall(db: Database, call: Call, out: number): Promise<num
   writeAtomic(promptPath(call.id), prompt, 0o600);
 
   // The call may have been hung up while the prompt was prepared: don't launch into a dead call.
-  if (isFinal(getCall(db, call.id).state)) {
+  if (isCallOver(db, call.id)) {
     log("call ended during startup; not starting the agent");
     return 0;
   }
@@ -329,7 +328,8 @@ async function superviseCall(db: Database, call: Call, out: number): Promise<num
         sweep(db); // Enforces the call's deadline (max_duration) among other limits.
         lastSweep = Date.now();
       }
-      if (isFinal(getCall(db, call.id).state)) {
+      // The operator may also have deleted the call by now; its agent still has to stop.
+      if (isCallOver(db, call.id)) {
         overSince ??= Date.now();
         if (termSentAt === null && Date.now() - overSince > GRACE_MS) {
           log("call is over but the agent is still running; sending SIGTERM");
@@ -355,7 +355,7 @@ async function superviseCall(db: Database, call: Call, out: number): Promise<num
         ? `agent failed to start: ${result.error}`
         : `agent exited (${result.signal ? `signal ${result.signal}` : `code ${result.code}`})`,
     );
-    if (!isFinal(getCall(db, call.id).state)) {
+    if (!isCallOver(db, call.id)) {
       if (result.error) {
         hangup(db, handle, `couldn't start the agent: ${result.error}`);
       } else if (getParty(db, handle).said_bye) {

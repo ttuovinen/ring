@@ -320,6 +320,12 @@ test("waiting status states observable facts only", () => {
   expect(ring.waitingStatus(db, specialistCall.handle)).toMatch(
     /^On the other side: archivist's agent process is running \(started \d+s ago\);/,
   );
+  // A dead process with no recorded exit: the supervisor was killed along with it.
+  const dead = Bun.spawnSync(["true"]).pid;
+  ring.recordAgentStart(db, specialistCall.call.id, dead);
+  expect(ring.waitingStatus(db, specialistCall.handle)).toStartWith(
+    "On the other side: archivist's agent process is no longer running;",
+  );
   ring.recordAgentExit(db, specialistCall.call.id);
   expect(ring.waitingStatus(db, specialistCall.handle)).toStartWith(
     "On the other side: archivist's agent process has exited;",

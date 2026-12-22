@@ -3,14 +3,14 @@ import * as ring from "../core/index.ts";
 
 export const EXIT = { ok: 0, error: 1 } as const;
 /** How long a plain wait blocks: $RING_WAIT_TIMEOUT seconds, else 90. A flag always wins. */
-export const DEFAULT_WAIT_SECONDS = (() => {
+export function defaultWaitSeconds(): number {
   const raw = process.env.RING_WAIT_TIMEOUT;
   if (raw === undefined || raw === "") return 90;
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0)
     throw new ring.RingError(`RING_WAIT_TIMEOUT must be a number of seconds, 0 or more (got "${raw}").`);
   return n;
-})();
+}
 /** bye listens for closing words this long by default; the 30s courtesy deadline limits it anyway. */
 export const BYE_WAIT_SECONDS = 30;
 
@@ -49,12 +49,21 @@ export function unescapeNewlines(text: string): string {
 
 export async function readBody(positionals: string[], file: string | undefined): Promise<string> {
   // Text from a file or stdin is taken verbatim; only argument text gets \n conversion.
-  if (file) return await Bun.file(file).text();
+  if (file !== undefined) {
+    if (positionals.length) {
+      throw new ring.RingError("Pass the message either as text or with --file, not both. Nothing was sent.");
+    }
+    try {
+      return await Bun.file(file).text();
+    } catch (err) {
+      throw new ring.RingError(`Can't read --file ${file}: ${(err as Error).message}`);
+    }
+  }
   if (positionals.length === 1 && positionals[0] === "-") return await Bun.stdin.text();
   return unescapeNewlines(positionals.join(" "));
 }
 
-export function parseTimeout(raw: string | undefined, fallback = DEFAULT_WAIT_SECONDS): number {
+export function parseTimeout(raw: string | undefined, fallback = defaultWaitSeconds()): number {
   const seconds = raw === undefined ? fallback : Number(raw);
   if (!Number.isFinite(seconds) || seconds < 0) {
     throw new ring.RingError("--timeout must be a number of seconds, 0 or more.");

@@ -14,6 +14,18 @@ export function dashboardState(db: Database) {
   return { generated_at: new Date().toISOString(), active: activeCalls(db), history: historyPage(db, { limit: 50 }) };
 }
 
+/** Bun.serve, with a taken port reported plainly. */
+function serve(options: Parameters<typeof Bun.serve>[0] & { port: number }) {
+  try {
+    return Bun.serve(options);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
+    throw new RingError(
+      `Port ${options.port} is already in use, perhaps by another ring dashboard. Pick another with: ring dashboard --port <port>`,
+    );
+  }
+}
+
 /** See dashboardState. */
 export function startDashboard(db: Database, port = 7777, timeouts: Timeouts = timeoutsFromEnv()) {
   // Operator actions (hang up, delete) need this per-run secret, which only the
@@ -38,6 +50,21 @@ export function startDashboard(db: Database, port = 7777, timeouts: Timeouts = t
     const chunk = event();
     for (const c of clients) send(c, chunk);
   };
+
+  // Before the timers below: if the port is taken, nothing is left running to keep the process alive.
+  const server = serve({
+    hostname: "127.0.0.1",
+    port,
+    idleTimeout: 0, // SSE connections stay open indefinitely.
+    async fetch(req, srv) {
+      const response = await route(req, srv.port!);
+      response.headers.set("Cache-Control", "no-store");
+      response.headers.set("X-Content-Type-Options", "nosniff");
+      response.headers.set("X-Frame-Options", "DENY");
+      response.headers.set("Content-Security-Policy", "frame-ancestors 'none'");
+      return response;
+    },
+  });
 
   // The dashboard is often the only long-running process, so it sweeps stuck calls too.
   // Its own writes don't change data_version, so push the result directly.
@@ -70,20 +97,6 @@ export function startDashboard(db: Database, port = 7777, timeouts: Timeouts = t
   const heartbeat = setInterval(() => {
     for (const c of clients) send(c, ": ping\n\n");
   }, 8000);
-
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port,
-    idleTimeout: 0, // SSE connections stay open indefinitely.
-    async fetch(req, srv) {
-      const response = await route(req, srv.port!);
-      response.headers.set("Cache-Control", "no-store");
-      response.headers.set("X-Content-Type-Options", "nosniff");
-      response.headers.set("X-Frame-Options", "DENY");
-      response.headers.set("Content-Security-Policy", "frame-ancestors 'none'");
-      return response;
-    },
-  });
 
   function route(req: Request, port: number) {
     // Only answer requests addressed to this machine by name, so a web page can't reach the
