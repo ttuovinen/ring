@@ -50,6 +50,8 @@ const TOPICS: Record<string, (waitS: number) => string> = {
     ring say <handle> - <<'EOF'
     ...
     EOF
+  Ring indents message text by two spaces when it prints it, so only ring's own
+  lines start at the margin. --json has the text exactly as sent.
   Run each ring command on its own (no ";", "&&" or "|" around it): some
   agents' permission rules refuse a combined command as a whole.`,
 

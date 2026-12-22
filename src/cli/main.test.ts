@@ -51,7 +51,7 @@ test("two parties talk through the CLI", () => {
   expect(ring(["say", b, "-"], "line one\nline two").code).toBe(0);
   const wait = ring(["wait", a, "--timeout", "2"]);
   expect(wait.code).toBe(0);
-  expect(wait.out).toContain("line one\nline two");
+  expect(wait.out).toContain("  line one\n  line two");
 
   const quiet = ring(["wait", a, "--timeout", "0"]);
   expect(quiet.code).toBe(0); // a quiet line isn't an error
@@ -67,7 +67,7 @@ test("two parties talk through the CLI", () => {
 
   const log = ring(["log", a]);
   expect(log.out).toContain("ended");
-  expect(log.out).toContain(`backend (${call_id}B) said bye:\ncheers`);
+  expect(log.out).toContain(`backend (${call_id}B) said bye:\n  cheers`);
 });
 
 test("\\n in argument text becomes a line break; stdin is verbatim", () => {
