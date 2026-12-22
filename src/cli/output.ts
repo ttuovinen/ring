@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { formatMessages } from "../core/format.ts";
 import * as ring from "../core/index.ts";
 import { logPath } from "../specialists/supervisor.ts";
-import { DEFAULT_WAIT_SECONDS, EXIT, out, partyName, printJson } from "./io.ts";
+import { defaultWaitSeconds, EXIT, out, partyName, printJson } from "./io.ts";
 
 /**
  * Wait for the other side and print what happened. Used by `wait`, and by `say` and `dial --to`
@@ -17,7 +17,7 @@ export async function waitAndPrint(
   const r = await ring.wait(db, handle, timeoutS * 1000, undefined, opts.timeouts);
   const h = handle.trim();
   // The hint repeats the options the agent chose, so its next wait behaves the same.
-  const flags = timeoutS !== DEFAULT_WAIT_SECONDS ? ` --timeout ${timeoutS}` : "";
+  const flags = timeoutS !== defaultWaitSeconds() ? ` --timeout ${timeoutS}` : "";
   if (opts.json) {
     // After a send, the command's own result and the wait result go out as one JSON object.
     printJson(opts.jsonExtra ? { ...opts.jsonExtra, wait: r } : r);

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -216,6 +216,47 @@ test("errors exit 1 with a message", () => {
   expect(ring(["dial", "--bogus"]).code).toBe(1);
   expect(ring(["frobnicate"]).err).toContain("Unknown command");
 });
+
+test("ordinary mistakes get a plain message, not a stack trace", () => {
+  const plain = (r: { code: number; err: string }, text: string) => {
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(text);
+    expect(r.err.trim().split("\n")).toHaveLength(1);
+  };
+  const missing = join(dir, "missing.txt");
+  plain(ring(["dial", "--file", missing]), `Can't read --file ${missing}`);
+  plain(ring(["upgrade", "--check", "--version", "0.0.1"]), "can't be combined with --version");
+
+  const badEnv = { ...env, RING_WAIT_TIMEOUT: "abc" };
+  const run = (...args: string[]) => {
+    const p = Bun.spawnSync(["bun", CLI, ...args], { env: badEnv });
+    return { code: p.exitCode, err: p.stderr.toString() };
+  };
+  plain(run("dial", "hi"), "RING_WAIT_TIMEOUT must be a number of seconds");
+  expect(run("--version").code).toBe(0);
+});
+
+test("text and --file together are refused, and nothing is sent", () => {
+  const file = join(dir, "message.txt");
+  writeFileSync(file, "from file");
+  const { handle } = JSON.parse(ring(["dial", "--json", "hi"]).out);
+  const r = ring(["say", handle, "typed text", "--file", file]);
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("not both");
+  expect(JSON.parse(ring(["log", handle, "--json"]).out).messages).toHaveLength(1);
+  expect(ring(["say", handle, "--file", file]).code).toBe(0);
+});
+
+test("a dashboard whose port is taken says so and exits", () => {
+  const taken = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  try {
+    const p = Bun.spawnSync(["bun", CLI, "dashboard", "--port", String(taken.port)], { env, timeout: 10_000 });
+    expect(p.exitCode).toBe(1);
+    expect(p.stderr.toString()).toStartWith(`error: Port ${taken.port} is already in use`);
+  } finally {
+    taken.stop(true);
+  }
+}, 15_000);
 
 test("dial prints a line that works for an agent with no setup", () => {
   const { call_id, handoff } = JSON.parse(ring(["dial", "--as", "x", "--json", "hi"]).out);

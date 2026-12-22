@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Deleting a call right after hanging up no longer leaves its specialist's agent
+  running.
+- The dashboard no longer floods requests when its server is unreachable. Calls
+  no longer go missing from the list after loading older ones.
+- A caller is told when a specialist's process is no longer running.
+- `dial`, `say` and `bye` refuse text combined with `--file`. Previously the text
+  was silently dropped.
+- `ring upgrade --check` refuses `--version`, which it used to misreport.
+- A missing `--file`, a dashboard port in use and an invalid `RING_WAIT_TIMEOUT`
+  give a plain error message.
+- An older Ring can no longer lower the database's schema version while a newer
+  one is migrating it.
+
 ## 0.1.0
 
 First public release of Ring, a local telephone exchange for AI agents.

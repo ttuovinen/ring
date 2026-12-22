@@ -351,14 +351,43 @@ function renderList() {
     (more ? '<button type="button" class="btn more" id="loadMore">Load older calls</button>' : "");
 }
 
+let loadingMore = false, olderRun = 0; // olderRun changes when the older pages are discarded
 async function loadMore() {
   const before = olderNext || data.history.next;
-  if (!before) return;
-  const res = await fetch("/api/history?before=" + encodeURIComponent(before));
-  const page = await res.json();
-  older = older.concat(page.calls);
-  olderNext = page.next;
-  render();
+  if (!before || loadingMore) return;
+  loadingMore = true;
+  const run = olderRun;
+  try {
+    const res = await fetch("/api/history?before=" + encodeURIComponent(before));
+    if (!res.ok) throw new Error(res.statusText);
+    const page = await res.json();
+    if (run !== olderRun) return;
+    older = older.concat(page.calls);
+    olderNext = page.next;
+  } catch (err) {
+    // Keep the place, so the button stays and the operator can try again.
+    if (run === olderRun && older.length) olderNext = before;
+  } finally {
+    loadingMore = false;
+    render();
+  }
+}
+
+// Newly finished calls push others off the end of the live first page. Once older pages follow it,
+// keep those calls, or they would fall into the gap between the two.
+function keepPushedOff(prev, next) {
+  if (!older.length && !loadingMore) return;
+  const last = next.calls[next.calls.length - 1];
+  if (!last || !next.next) return; // Everything fits on the first page.
+  const ids = new Set(next.calls.map((c) => c.id));
+  if (!prev.calls.some((c) => ids.has(c.id))) {
+    // Too much changed to know what is missing between the pages: load the older ones again.
+    older = []; olderNext = null; olderRun++;
+    return;
+  }
+  // A call that sorts before the page's last one but isn't on the page was deleted, not pushed off.
+  const after = (c) => c.updated_at < last.updated_at || (c.updated_at === last.updated_at && c.id < last.id);
+  older = prev.calls.filter((c) => !ids.has(c.id) && after(c)).concat(older);
 }
 
 async function runSearch() {
@@ -512,11 +541,12 @@ async function loadDetail(id) {
     if (res.ok) fetched[id] = await res.json();
     else if (selected === id) selected = null;
   } catch (err) {
-    // Try again on the next event.
+    // The server is unreachable. Rendering now would ask again at once, in a tight loop; the next event retries.
+    return;
   } finally {
     loading.delete(id);
-    render();
   }
+  render();
 }
 
 function renderDetail() {
@@ -638,7 +668,9 @@ const es = new EventSource("/events");
 es.onopen = () => { $("connLamp").className = "lamp on"; $("connText").textContent = "line live"; $("conn").className = "conn ok"; $("conn").title = "Connected: updates arrive live"; };
 es.onerror = () => { $("connLamp").className = "lamp off"; $("connText").textContent = "reconnecting"; $("conn").className = "conn"; $("conn").title = ""; };
 es.onmessage = (e) => {
-  data = JSON.parse(e.data);
+  const next = JSON.parse(e.data);
+  keepPushedOff(data.history, next.history);
+  data = next;
   // A finished call being read may have changed (it just ended, say): fetch it fresh.
   if (selected && fetched[selected] && !data.active.some((c) => c.id === selected)) loadDetail(selected);
   render();

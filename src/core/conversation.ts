@@ -62,6 +62,9 @@ export function waitingStatus(db: Database, handle: string, nowMs = Date.now()):
     if (call.agent_exited_at) facts.push(`${other.label}'s agent process has exited`);
     else if (call.agent_pid && processAlive(call.agent_pid)) {
       facts.push(`${other.label}'s agent process is running (started ${age(call.agent_started_at)} ago)`);
+    } else if (call.agent_pid) {
+      // Its supervisor would have recorded a normal exit, so both were probably killed.
+      facts.push(`${other.label}'s agent process is no longer running`);
     } else facts.push(`${other.label}'s agent process hasn't started`);
   }
   facts.push(

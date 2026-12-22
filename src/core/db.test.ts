@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, linkSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openDb } from "./db.ts";
+import { migrate, openDb } from "./db.ts";
 
 test("a database from before migrations is upgraded in place", () => {
   const dir = mkdtempSync(join(tmpdir(), "ring-migrate-"));
@@ -64,6 +64,27 @@ test("opening a linked database leaves the original file alone", () => {
       expect(statSync(original).size).toBe(0);
     }
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a newer ring migrating at the same moment never has its schema version lowered", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ring-migrate-race-"));
+  const path = join(dir, "race.db");
+  const db = openDb(path);
+  const newer = new Database(path);
+  try {
+    db.exec("PRAGMA user_version = 7"); // This ring sees work to do...
+    const transaction = db.transaction.bind(db);
+    db.transaction = ((fn: () => void) => {
+      newer.exec("PRAGMA user_version = 99"); // ...but a newer ring gets the write lock first.
+      return transaction(fn);
+    }) as typeof db.transaction;
+    expect(() => migrate(db)).toThrow(/written by a newer ring \(schema 99/);
+    expect(newer.query("PRAGMA user_version").get()).toEqual({ user_version: 99 });
+  } finally {
+    newer.close();
+    db.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

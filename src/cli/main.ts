@@ -8,7 +8,7 @@ import { directory, supervise } from "./commands/specialists.ts";
 import { upgrade } from "./commands/upgrade.ts";
 import type { Ctx } from "./context.ts";
 import { HELP_TOPICS, helpText } from "./help.ts";
-import { DEFAULT_WAIT_SECONDS, EXIT, out } from "./io.ts";
+import { defaultWaitSeconds, EXIT, out } from "./io.ts";
 
 const COMMANDS: Record<string, (ctx: Ctx) => Promise<number> | number> = {
   dial,
@@ -28,7 +28,7 @@ const COMMANDS: Record<string, (ctx: Ctx) => Promise<number> | number> = {
 async function run(argv: string[]): Promise<number> {
   const [cmd, ...args] = argv;
   // Only a help request in command position (or `<cmd> --help` with nothing else), never a
-  // "-h" inside a message: `say 4721A -h` must send "-h", not print help.
+  // "-h" inside a message: `say 4721A -- -h` must send "-h", not print help.
   const isHelp = (a: string | undefined) => a === "help" || a === "--help" || a === "-h";
   if (!cmd || isHelp(cmd) || (args.length === 1 && isHelp(args[0]))) {
     // `help <topic>`; `help <cmd>` and `<cmd> --help` show that command's topic where there is one.
@@ -40,7 +40,7 @@ async function run(argv: string[]): Promise<number> {
     };
     const name = isHelp(cmd) ? args[0] : cmd;
     const topic = name && (topicFor[name] ?? (isHelp(cmd) ? name : undefined));
-    const text = helpText(topic, pkg.version, DEFAULT_WAIT_SECONDS);
+    const text = helpText(topic, pkg.version, defaultWaitSeconds());
     if (text === null) {
       throw new ring.RingError(`No help topic "${topic}". Topics: ${HELP_TOPICS.join(", ")}, all.`);
     }
