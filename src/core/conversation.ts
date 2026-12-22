@@ -7,6 +7,7 @@ import {
   cleanOptionalBody,
   countWakingUnread,
   describeState,
+  endCall,
   getCall,
   getMessages,
   getParties,
@@ -22,18 +23,9 @@ import {
 } from "./store.ts";
 import { closingExpiry, sweep } from "./sweep.ts";
 import type { Timeouts } from "./time.ts";
-import { CLOSING_MS, SECOND, timeoutsFromEnv } from "./time.ts";
+import { CLOSING_MS, formatAge, SECOND, timeoutsFromEnv } from "./time.ts";
 import type { Call, Message, Party, WaitResult } from "./types.ts";
 import { isFinal, RingError } from "./types.ts";
-
-/** "40s", "3m", "2h", "1d": how long ago, compactly. */
-export function formatAge(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  return `${Math.floor(s / 86400)}d`;
-}
 
 function processAlive(pid: number): boolean {
   try {
@@ -96,9 +88,7 @@ function expireClosingTx(db: Database, callId: string): boolean {
   if (call.state !== "closing") return false;
   const stuck = closingExpiry(db, call, nowMs());
   if (!stuck) return false;
-  appendMessage(db, call.id, null, "system", `ended the call: ${stuck.reason}.`);
-  db.query("UPDATE calls SET closing_deadline_at = NULL WHERE id = ?").run(call.id);
-  setState(db, call.id, "ended", stuck.reason);
+  endCall(db, call.id, "ended", stuck.reason);
   return true;
 }
 
@@ -157,7 +147,6 @@ export function say(db: Database, handle: string, text: string): SayResult {
     const reopened = call.state === "closing" && !!other?.said_bye;
     if (reopened) {
       db.query("UPDATE parties SET said_bye = 0 WHERE handle = ?").run(other!.handle);
-      db.query("UPDATE calls SET closing_deadline_at = NULL WHERE id = ?").run(call.id);
       appendMessage(
         db,
         call.id,
@@ -182,10 +171,7 @@ export function leaveAfterBye(db: Database, handle: string): boolean {
     const party = getParty(db, handle);
     const call = getCall(db, party.call_id);
     if (isFinal(call.state) || !party.said_bye) return false;
-    const reason = `${party.label} left after saying bye`;
-    appendMessage(db, call.id, null, "system", `ended the call: ${reason}.`);
-    db.query("UPDATE calls SET closing_deadline_at = NULL WHERE id = ?").run(call.id);
-    setState(db, call.id, "ended", reason);
+    endCall(db, call.id, "ended", `${party.label} left after saying bye`);
     return true;
   });
 }
@@ -216,9 +202,7 @@ export function bye(db: Database, handle: string, body = ""): ByeResult {
     if (party.said_bye) throw new RingError(`You already said bye on call ${call.id}.`);
     const other = otherParty(db, party);
     if (!other) {
-      const reason = `${party.label} cancelled the call before it was answered`;
-      appendMessage(db, call.id, null, "system", `ended the call: ${reason}.`);
-      setState(db, call.id, "ended", reason);
+      endCall(db, call.id, "ended", `${party.label} cancelled the call before it was answered`);
       touch(db, party.handle);
       return { call: getCall(db, call.id), sent: true, cancelled: true, withheld: null, pending: [] };
     }
@@ -230,14 +214,9 @@ export function bye(db: Database, handle: string, body = ""): ByeResult {
     db.query("UPDATE parties SET said_bye = 1, last_seen_at = ? WHERE handle = ?").run(now(), party.handle);
     appendMessage(db, call.id, party.handle, "bye", closing);
     if (other.said_bye) {
-      db.query("UPDATE calls SET closing_deadline_at = NULL WHERE id = ?").run(call.id);
-      setState(db, call.id, "ended", "both parties said bye");
+      setState(db, call.id, "ended", { endReason: "both parties said bye" });
     } else {
-      db.query("UPDATE calls SET closing_deadline_at = ? WHERE id = ?").run(
-        new Date(nowMs() + CLOSING_MS).toISOString(),
-        call.id,
-      );
-      setState(db, call.id, "closing");
+      setState(db, call.id, "closing", { closingDeadline: new Date(nowMs() + CLOSING_MS).toISOString() });
     }
     return { call: getCall(db, call.id), sent: true, cancelled: false, withheld: null, pending };
   });
@@ -253,8 +232,7 @@ export function hangup(db: Database, handle: string, reason = ""): { call: Call 
     assertOpen(call);
     appendMessage(db, call.id, party.handle, "hangup", why);
     touch(db, party.handle);
-    db.query("UPDATE calls SET closing_deadline_at = NULL WHERE id = ?").run(call.id);
-    setState(db, call.id, "dropped", `${party.label} hung up${why ? `: ${why}` : ""}`);
+    setState(db, call.id, "dropped", { endReason: `${party.label} hung up${why ? `: ${why}` : ""}` });
     return { call: getCall(db, call.id) };
   });
 }

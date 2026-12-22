@@ -2,8 +2,8 @@ import type { Database } from "bun:sqlite";
 import {
   type Call,
   type CallDetail,
+  callDetail,
   formatDuration,
-  getCall,
   getMessages,
   getParties,
   isFinal,
@@ -78,12 +78,6 @@ export function historyPage(db: Database, opts: { before?: string; limit?: numbe
   return { calls: withSummary(db, page), next: rows.length > limit && last ? `${last.updated_at}|${last.id}` : null };
 }
 
-/** One call with its whole transcript: what the dashboard loads when a call is opened. */
-export function callWithMessages(db: Database, callId: string): CallDetail {
-  const call = getCall(db, callId);
-  return { ...call, parties: getParties(db, call.id), messages: getMessages(db, call.id) };
-}
-
 export interface SearchMatch {
   seq: number;
   from: string | null;
@@ -102,7 +96,7 @@ const likePattern = (q: string) => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 const EXCERPT_CONTEXT = 60;
 const MAX_MATCHES_PER_CALL = 3;
 
-/** Search all history by participant, number, call ID and message text, grouped by call. */
+/** Search all history by participant, specialist, call ID and message text, grouped by call. */
 export function searchCalls(db: Database, query: string, limit = 30): SearchHit[] {
   const q = query.trim();
   if (q.length < 2) return [];
@@ -147,7 +141,7 @@ export function searchCalls(db: Database, query: string, limit = 30): SearchHit[
  * handles, secrets or CLI guidance, and no summary: participants decide what a call meant.
  */
 export function transcriptMarkdown(db: Database, callId: string): string {
-  const call = callWithMessages(db, callId);
+  const call = callDetail(db, callId);
   const a = call.parties.find((p) => p.role === "A");
   const b = call.parties.find((p) => p.role === "B");
   const calleeName = b?.label ?? call.specialist ?? "nobody (unanswered)";

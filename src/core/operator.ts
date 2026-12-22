@@ -1,15 +1,10 @@
+// Operator actions: for the human running ring (CLI `operator` commands, dashboard).
+
 import type { Database } from "bun:sqlite";
 import { now } from "./clock.ts";
-import { appendMessage, assertOpen, getCall, getMessages, getParties, immediate, setState } from "./store.ts";
+import { assertOpen, endCall, getCall, getMessages, getParties, immediate } from "./store.ts";
 import type { Call, CallDetail, CallSummary } from "./types.ts";
 import { isFinal, RingError } from "./types.ts";
-
-export type OperatorAction = "hangup";
-
-/** What the operator may do with a call. The CLI, the dashboard and the actions themselves all use this. */
-export function operatorActions(call: Call): OperatorAction[] {
-  return isFinal(call.state) ? [] : ["hangup"];
-}
 
 /** Hang up any open call from the operator's seat. */
 export function operatorHangup(db: Database, callId: string, reason = ""): { call: Call } {
@@ -17,8 +12,7 @@ export function operatorHangup(db: Database, callId: string, reason = ""): { cal
     const call = getCall(db, callId);
     assertOpen(call);
     const why = `the operator hung up${reason ? `: ${reason}` : ""}`;
-    appendMessage(db, call.id, null, "system", `dropped the call: ${why}.`);
-    setState(db, call.id, "dropped", why);
+    endCall(db, call.id, "dropped", why);
     return { call: getCall(db, call.id) };
   });
 }
@@ -44,8 +38,6 @@ export function deleteCall(db: Database, callId: string): { deleted: string } {
   });
 }
 
-// What a waiting party can be told: only things ring can observe.
-
 export function listCalls(db: Database, opts: { all?: boolean; limit?: number } = {}): CallSummary[] {
   const calls = db
     .query<Call & { message_count: number }, [number, number]>(
@@ -58,18 +50,8 @@ export function listCalls(db: Database, opts: { all?: boolean; limit?: number } 
   return calls.map((c) => ({ ...c, parties: getParties(db, c.id) }));
 }
 
+/** One call with its whole transcript. Read-only: no participant's state changes. */
 export function callDetail(db: Database, callId: string): CallDetail {
   const call = getCall(db, callId);
   return { ...call, parties: getParties(db, call.id), messages: getMessages(db, call.id) };
 }
-
-/** Everything the dashboard shows: recent calls with their full transcripts. */
-export function snapshot(db: Database, limit = 100): { generated_at: string; calls: CallDetail[] } {
-  const calls = listCalls(db, { all: true, limit }).map(({ message_count: _, ...c }) => ({
-    ...c,
-    messages: getMessages(db, c.id),
-  }));
-  return { generated_at: now(), calls };
-}
-
-// Stuck calls. There's no daemon: any process using ring sweeps as it goes.

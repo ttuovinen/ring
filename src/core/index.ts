@@ -5,7 +5,7 @@ export { setClock } from "./clock.ts";
 export { bye, hangup, leaveAfterBye, readLog, say, wait, waitingStatus } from "./conversation.ts";
 export type { DialTarget } from "./dial.ts";
 export { answer, countOpenCalls, dial } from "./dial.ts";
-export { callDetail, deleteCall, listCalls, operatorActions, operatorHangup, snapshot } from "./operator.ts";
+export { callDetail, deleteCall, listCalls, operatorHangup } from "./operator.ts";
 export {
   baseHandle,
   calleeHandle,
@@ -19,11 +19,10 @@ export {
   markReadUpTo,
   otherParty,
   recoverHandle,
-  takeUnread,
 } from "./store.ts";
 export { findStuckCalls, sweep } from "./sweep.ts";
 export type { Timeouts } from "./time.ts";
-export { CLOSING_MS, formatDuration, parseDuration, timeoutsFromEnv } from "./time.ts";
+export { CLOSING_MS, formatAge, formatDuration, parseDuration, timeoutsFromEnv } from "./time.ts";
 export type {
   Call,
   CallDetail,

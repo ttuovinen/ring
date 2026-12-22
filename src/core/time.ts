@@ -45,6 +45,15 @@ export function formatDuration(ms: number): string {
   return `${Math.round(ms / SECOND)}s`;
 }
 
+/** "40s", "3m", "2h", "1d": how long ago, compactly. */
+export function formatAge(ms: number): string {
+  const s = Math.max(0, Math.round(ms / SECOND));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
+
 /** Timeouts from $RING_ANSWER_TIMEOUT and $RING_IDLE_TIMEOUT. */
 export function timeoutsFromEnv(env: Record<string, string | undefined> = process.env): Timeouts {
   const pick = (name: string, fallback: number) => (env[name] ? parseDuration(env[name]!) : fallback);

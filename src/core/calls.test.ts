@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "./db.ts";
 import * as ring from "./index.ts";
+import { takeUnread } from "./store.ts";
 
 let dir: string;
 let path: string;
@@ -70,7 +71,7 @@ test("wait wakes up when another connection writes", async () => {
   const other = openDb(path);
   const { call, handle: a } = ring.dial(db, "x", "hi");
   const { handle: b } = ring.answer(other, call.id, "y");
-  ring.takeUnread(db, a);
+  takeUnread(db, a);
 
   setTimeout(() => ring.say(other, b, "late reply"), 200);
   const started = Date.now();
@@ -162,7 +163,6 @@ test("listCalls hides finished calls unless asked", () => {
   ring.hangup(db, done.handle);
   expect(ring.listCalls(db).map((c) => c.id)).toEqual([open.id]);
   expect(ring.listCalls(db, { all: true })).toHaveLength(2);
-  expect(ring.snapshot(db).calls[0]!.messages.length).toBeGreaterThan(0);
 });
 
 // --- Stuck calls -------------------------------------------------------------
@@ -210,7 +210,7 @@ test("an active party (e.g. one sitting in wait) keeps the call alive", () => {
   // Both parties' last commands and messages were 30h ago.
   db.query("UPDATE messages SET created_at = ?").run(new Date(Date.now() - 30 * H).toISOString());
   expect(ring.findStuckCalls(db, T).map((s) => s.reason)).toEqual(["x and y inactive for over 1d"]);
-  ring.takeUnread(db, a); // x checks in
+  takeUnread(db, a); // x checks in
   expect(ring.findStuckCalls(db, T).map((s) => s.reason)).toEqual(["y inactive for over 1d"]);
 });
 
@@ -275,7 +275,7 @@ test("handles are secret: bare or wrong handles are refused", () => {
   expect(() => ring.say(db, `${call.id}A-zzzzzz`, "hi")).toThrow(/Wrong secret/);
   expect(ring.say(db, a.toLowerCase(), "ok").seq).toBeGreaterThan(0); // case-insensitive
   // Secrets never leave ring in listings.
-  expect(JSON.stringify(ring.snapshot(db))).not.toContain(a.split("-")[1]!);
+  expect(JSON.stringify([ring.listCalls(db), ring.callDetail(db, call.id)])).not.toContain(a.split("-")[1]!);
   expect(Object.keys(ring.getParties(db, call.id)[0]!)).not.toContain("secret");
 });
 
