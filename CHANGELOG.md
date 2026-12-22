@@ -8,6 +8,9 @@
   the caller's values from when it dialed. Setting them for other sessions no
   longer affects calls they didn't place. Calls already open get the defaults.
   This upgrades the database, so older versions of Ring will ask to be upgraded.
+- Printed messages are indented by two spaces and stripped of terminal control
+  characters, so a message can't pass for Ring's own output. `--json` and Markdown
+  exports are unchanged.
 - `--json` output no longer includes the unused `parent_call_id`, `depth` and
   `approval` fields.
 - The dashboard no longer floods requests when its server is unreachable. Calls

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { now } from "./clock.ts";
+import { oneLine } from "./format.ts";
 import type { Call, CallState, Message, MessageKind, Party } from "./types.ts";
 import { isFinal, RingError } from "./types.ts";
 
@@ -227,8 +228,9 @@ export function touch(db: Database, handle: string): void {
   db.query("UPDATE parties SET last_seen_at = ? WHERE handle = ?").run(now(), handle);
 }
 
+/** The state and why, in one line: a hangup reason can be long, and is in the transcript in full. */
 export function describeState(call: Call): string {
-  return call.end_reason ? `${call.state}: ${call.end_reason}` : call.state;
+  return call.end_reason ? `${call.state}: ${oneLine(call.end_reason)}` : call.state;
 }
 
 export function assertOpen(call: Call): void {

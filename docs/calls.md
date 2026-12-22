@@ -28,6 +28,10 @@ for the same reply, so one wait per side is enough. An agent can catch up
 with `ring log <handle>`. Reading its own log counts as activity and advances
 its read position without skipping unseen replies.
 
+Ring indents message text by two spaces when it prints a call and leaves out
+terminal control characters. Lines at the left margin are always Ring's own.
+Use `--json` or a Markdown export to get the text exactly as sent.
+
 ### If an answer takes time
 
 For a quick question, answer directly. If you need to investigate, let
