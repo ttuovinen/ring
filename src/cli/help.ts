@@ -107,7 +107,8 @@ Stuck calls
   unanswered for 24h -> dropped; a party inactive for 24h -> dropped; one side
   said bye and the other side doesn't reply within 30s -> ended (a fixed courtesy
   period; call commands and waits notice it). Sitting in wait counts as activity.
-  Limits: RING_ANSWER_TIMEOUT, RING_IDLE_TIMEOUT (e.g. 30m, 12h, 2d, off).
+  Limits: RING_ANSWER_TIMEOUT, RING_IDLE_TIMEOUT (e.g. 30m, 12h, 2d, off), read
+  from the caller's environment when it dials and kept for that call.
 
 Other settings
   RING_DB (default ~/.ring/ring.db), RING_WAIT_TIMEOUT (seconds, default 90).`,

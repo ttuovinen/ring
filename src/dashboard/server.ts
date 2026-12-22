@@ -1,13 +1,5 @@
 import type { Database } from "bun:sqlite";
-import {
-  callDetail,
-  deleteCall,
-  operatorHangup,
-  RingError,
-  sweep,
-  type Timeouts,
-  timeoutsFromEnv,
-} from "../core/index.ts";
+import { callDetail, deleteCall, operatorHangup, RingError, sweep } from "../core/index.ts";
 import { deleteCallFiles } from "../specialists/supervisor.ts";
 import { activeCalls, historyPage, searchCalls, transcriptMarkdown } from "./history.ts";
 import { DASHBOARD_HTML } from "./page.ts";
@@ -35,7 +27,7 @@ function serve(options: Parameters<typeof Bun.serve>[0] & { port: number }) {
 }
 
 /** See dashboardState. */
-export function startDashboard(db: Database, port = 7777, timeouts: Timeouts = timeoutsFromEnv()) {
+export function startDashboard(db: Database, port = 7777) {
   // Operator actions (hang up, delete) need this per-run secret, which only the
   // dashboard page itself carries; other pages can't read it, so they can't act.
   const token = crypto.getRandomValues(new Uint8Array(24)).reduce((s, b) => s + b.toString(16).padStart(2, "0"), "");
@@ -85,7 +77,7 @@ export function startDashboard(db: Database, port = 7777, timeouts: Timeouts = t
     }
   };
   const sweepAndPush = safely("sweep", () => {
-    if (sweep(db, timeouts).length) broadcast();
+    if (sweep(db).length) broadcast();
   });
   const sweeper = setInterval(sweepAndPush, 30_000);
   sweepAndPush();

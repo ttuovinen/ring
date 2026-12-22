@@ -23,6 +23,10 @@ export interface Call {
   closing_deadline_at: string | null;
   /** For calls to specialists: the execution budget, which starts when the call connects. */
   max_duration_ms: number | null;
+  /** How long the call may ring unanswered, set when it was dialed; null for no limit. */
+  answer_timeout_ms: number | null;
+  /** How long either party may be inactive once connected, set when it was dialed; null for no limit. */
+  idle_timeout_ms: number | null;
 }
 
 export interface Party {

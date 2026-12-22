@@ -1,8 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { nowMs } from "./clock.ts";
 import { endCall, getParties, immediate } from "./store.ts";
-import type { Timeouts } from "./time.ts";
-import { CLOSING_MS, formatDuration, timeoutsFromEnv } from "./time.ts";
+import { CLOSING_MS, formatDuration } from "./time.ts";
 import type { Call, Party } from "./types.ts";
 
 export interface StuckCall {
@@ -28,8 +27,8 @@ export function closingExpiry(db: Database, call: Call, atMs: number): { reason:
   return { reason: `no reply to the bye within ${formatDuration(CLOSING_MS)}; the call closes normally` };
 }
 
-/** Find open calls that have outlived their timeouts. Read-only. */
-export function findStuckCalls(db: Database, timeouts: Timeouts, atMs = nowMs()): StuckCall[] {
+/** Find open calls that have outlived the limits they were dialed with. Read-only. */
+export function findStuckCalls(db: Database, atMs = nowMs()): StuckCall[] {
   const open = db.query<Call, []>("SELECT * FROM calls WHERE state IN ('ringing', 'connected', 'closing')").all();
   const lastMessageBy = db.query<{ from_handle: string | null; last: string }, [string]>(
     "SELECT from_handle, MAX(created_at) AS last FROM messages WHERE call_id = ? GROUP BY from_handle",
@@ -47,11 +46,12 @@ export function findStuckCalls(db: Database, timeouts: Timeouts, atMs = nowMs())
     }
     const parties = getParties(db, call.id);
     if (!parties.some((p) => p.role === "B")) {
-      if (atMs - Date.parse(call.created_at) > timeouts.ringMs) {
+      const limit = call.answer_timeout_ms;
+      if (limit !== null && atMs - Date.parse(call.created_at) > limit) {
         stuck.push({
           call_id: call.id,
           state: "dropped",
-          reason: `no answer within ${formatDuration(timeouts.ringMs)}`,
+          reason: `no answer within ${formatDuration(limit)}`,
         });
       }
       continue;
@@ -63,13 +63,14 @@ export function findStuckCalls(db: Database, timeouts: Timeouts, atMs = nowMs())
     if (call.state === "closing") {
       const expired = closingExpiry(db, call, atMs);
       if (expired) stuck.push({ call_id: call.id, state: "ended", reason: expired.reason });
-    } else {
-      const silent = parties.filter((p) => atMs - activity(p) > timeouts.idleMs);
+    } else if (call.idle_timeout_ms !== null) {
+      const limit = call.idle_timeout_ms;
+      const silent = parties.filter((p) => atMs - activity(p) > limit);
       if (silent.length) {
         stuck.push({
           call_id: call.id,
           state: "dropped",
-          reason: `${silent.map((p) => p.label).join(" and ")} inactive for over ${formatDuration(timeouts.idleMs)}`,
+          reason: `${silent.map((p) => p.label).join(" and ")} inactive for over ${formatDuration(limit)}`,
         });
       }
     }
@@ -78,11 +79,11 @@ export function findStuckCalls(db: Database, timeouts: Timeouts, atMs = nowMs())
 }
 
 /** Close stuck calls, leaving a note in each transcript. Returns what was closed. */
-export function sweep(db: Database, timeouts: Timeouts = timeoutsFromEnv(), atMs = nowMs()): StuckCall[] {
+export function sweep(db: Database, atMs = nowMs()): StuckCall[] {
   // Cheap read-only check first, so the common case never takes the write lock.
-  if (!findStuckCalls(db, timeouts, atMs).length) return [];
+  if (!findStuckCalls(db, atMs).length) return [];
   return immediate(db, () => {
-    const stuck = findStuckCalls(db, timeouts, atMs); // Re-check under the lock.
+    const stuck = findStuckCalls(db, atMs); // Re-check under the lock.
     for (const s of stuck) endCall(db, s.call_id, s.state, s.reason);
     return stuck;
   });

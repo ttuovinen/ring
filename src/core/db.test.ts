@@ -21,7 +21,11 @@ test("a database from before migrations is upgraded in place", () => {
   const db = openDb(path);
   expect(db.query("SELECT last_seen_at FROM parties").get()).toEqual({ last_seen_at: "2026-01-01T00:00:00.000Z" });
   expect(db.query("SELECT end_reason FROM calls").get()).toEqual({ end_reason: null });
-  expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+  // Calls from before limits were stored get the 24h defaults; columns of cut features are gone.
+  const call = db.query("SELECT * FROM calls").get();
+  expect(call).toMatchObject({ answer_timeout_ms: 86_400_000, idle_timeout_ms: 86_400_000 });
+  for (const cut of ["parent_call_id", "depth", "approval"]) expect(call).not.toHaveProperty(cut);
+  expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
   db.close();
   openDb(path).close(); // Reopening doesn't try to migrate again.
   rmSync(dir, { recursive: true, force: true });

@@ -6,14 +6,14 @@ import { ago, EXIT, need, out, parse, partyName, printJson, str, table } from ".
 import { printLog } from "../output.ts";
 
 export async function cleanup(ctx: Ctx): Promise<number> {
-  const { db, args, timeouts } = ctx;
+  const { db, args } = ctx;
   const { values } = parse(args, { "dry-run": { type: "boolean" } });
   const dryRun = values["dry-run"] === true;
-  const stuck = dryRun ? ring.findStuckCalls(db, timeouts) : ring.sweep(db, timeouts);
+  const stuck = dryRun ? ring.findStuckCalls(db) : ring.sweep(db);
   if (values.json) {
     printJson({ dry_run: dryRun, closed: stuck });
   } else {
-    const limits = `Limits: ring ${ring.formatDuration(timeouts.ringMs)}, idle ${ring.formatDuration(timeouts.idleMs)}; goodbyes wait ${ring.formatDuration(ring.CLOSING_MS)}.`;
+    const limits = `Each call keeps the limits it was dialed with; goodbyes wait ${ring.formatDuration(ring.CLOSING_MS)}.`;
     if (!stuck.length) {
       out(`No stuck calls. ${limits}`);
     } else {
@@ -27,11 +27,11 @@ export async function cleanup(ctx: Ctx): Promise<number> {
 }
 
 export async function dashboard(ctx: Ctx): Promise<number> {
-  const { db, args, timeouts } = ctx;
+  const { db, args } = ctx;
   const { values } = parse(args, { port: { type: "string" } });
   const port = Number(str(values.port) ?? 7777);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new ring.RingError("--port must be a port number.");
-  const { url } = startDashboard(db, port, timeouts);
+  const { url } = startDashboard(db, port);
   out(`Ring dashboard: ${url}\nDatabase: ${dbPath()}\nPress Ctrl+C to stop.`);
   await new Promise(() => {}); // Serve until interrupted.
   return EXIT.ok;

@@ -15,6 +15,8 @@ import {
   setState,
   takeUnreadTx,
 } from "./store.ts";
+import type { Timeouts } from "./time.ts";
+import { timeoutsFromEnv } from "./time.ts";
 import type { Call, Message } from "./types.ts";
 import { RingError } from "./types.ts";
 
@@ -39,12 +41,14 @@ export function countOpenCalls(db: Database, specialist: string): number {
  * Start a call. The opening message is the briefing the callee reads when answering.
  * With a `specialist`, the call is answered on the specialist's behalf right away, so the agent the
  * supervisor starts already has its handle; the caller sees "answered the call" as usual.
+ * The caller's timeouts are stored on the call and govern it from then on, whoever checks them.
  */
 export function dial(
   db: Database,
   label: string,
   opening: string,
   specialist?: DialTarget,
+  timeouts: Timeouts = timeoutsFromEnv(),
 ): { call: Call; handle: string; calleeHandle: string | null } {
   const cleanedLabel = cleanLabel(label);
   const body = cleanBody(opening);
@@ -60,11 +64,20 @@ export function dial(
     const id = generateCallId(db);
     const ts = now();
     const handle = `${id}A`;
-    const maxDuration = specialist && Number.isFinite(specialist.maxDurationMs) ? specialist.maxDurationMs : null;
+    const limit = (ms: number) => (Number.isFinite(ms) ? ms : null);
     // The execution deadline is set when the call connects (joinAsCallee).
     db.query(
-      "INSERT INTO calls (id, state, created_at, updated_at, specialist, max_duration_ms) VALUES (?, 'ringing', ?, ?, ?, ?)",
-    ).run(id, ts, ts, specialist?.name ?? null, maxDuration);
+      `INSERT INTO calls (id, state, created_at, updated_at, specialist, max_duration_ms, answer_timeout_ms, idle_timeout_ms)
+       VALUES (?, 'ringing', ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id,
+      ts,
+      ts,
+      specialist?.name ?? null,
+      specialist ? limit(specialist.maxDurationMs) : null,
+      limit(timeouts.ringMs),
+      limit(timeouts.idleMs),
+    );
     db.query(
       "INSERT INTO parties (handle, call_id, role, label, joined_at, last_seen_at, secret) VALUES (?, ?, 'A', ?, ?, ?, ?)",
     ).run(handle, id, cleanedLabel, ts, ts, newSecret());

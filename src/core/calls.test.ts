@@ -168,7 +168,6 @@ test("listCalls hides finished calls unless asked", () => {
 // --- Stuck calls -------------------------------------------------------------
 
 const H = 3_600_000;
-const T: ring.Timeouts = { ringMs: 24 * H, idleMs: 24 * H };
 const later = (ms: number) => Date.now() + ms;
 const seenAgo = (handle: string, ms: number) =>
   db
@@ -177,13 +176,13 @@ const seenAgo = (handle: string, ms: number) =>
 
 test("an unanswered call is dropped after the ring timeout, with a note to the caller", async () => {
   const { call, handle: a } = ring.dial(db, "x", "anyone there?");
-  expect(ring.sweep(db, T, later(23 * H))).toEqual([]);
-  expect(ring.sweep(db, T, later(25 * H))).toEqual([
+  expect(ring.sweep(db, later(23 * H))).toEqual([]);
+  expect(ring.sweep(db, later(25 * H))).toEqual([
     { call_id: call.id, state: "dropped", reason: "no answer within 1d" },
   ]);
   expect(ring.getCall(db, call.id)).toMatchObject({ state: "dropped", end_reason: "no answer within 1d" });
 
-  const r = await ring.wait(db, a, 0, 250, T);
+  const r = await ring.wait(db, a, 0);
   expect(r.status === "messages" && r.messages.map((m) => [m.kind, m.body])).toEqual([
     ["system", "dropped the call: no answer within 1d."],
   ]);
@@ -194,12 +193,12 @@ test("a connected call is dropped when one party goes inactive", () => {
   const { call, handle: a } = ring.dial(db, "frontend", "hi");
   const { handle: b } = ring.answer(db, call.id, "backend");
   // Everything happened just now; 23h later nobody has been inactive for a day yet.
-  expect(ring.sweep(db, T, later(23 * H))).toEqual([]);
+  expect(ring.sweep(db, later(23 * H))).toEqual([]);
   // Age the call: all messages 30h old, frontend checked in 1h ago, backend not since.
   db.query("UPDATE messages SET created_at = ?").run(new Date(Date.now() - 30 * H).toISOString());
   seenAgo(a, H);
   seenAgo(b, 30 * H);
-  expect(ring.sweep(db, T)).toEqual([{ call_id: call.id, state: "dropped", reason: "backend inactive for over 1d" }]);
+  expect(ring.sweep(db)).toEqual([{ call_id: call.id, state: "dropped", reason: "backend inactive for over 1d" }]);
 });
 
 test("an active party (e.g. one sitting in wait) keeps the call alive", () => {
@@ -209,17 +208,29 @@ test("an active party (e.g. one sitting in wait) keeps the call alive", () => {
   seenAgo(b, 30 * H);
   // Both parties' last commands and messages were 30h ago.
   db.query("UPDATE messages SET created_at = ?").run(new Date(Date.now() - 30 * H).toISOString());
-  expect(ring.findStuckCalls(db, T).map((s) => s.reason)).toEqual(["x and y inactive for over 1d"]);
+  expect(ring.findStuckCalls(db).map((s) => s.reason)).toEqual(["x and y inactive for over 1d"]);
   takeUnread(db, a); // x checks in
-  expect(ring.findStuckCalls(db, T).map((s) => s.reason)).toEqual(["y inactive for over 1d"]);
+  expect(ring.findStuckCalls(db).map((s) => s.reason)).toEqual(["y inactive for over 1d"]);
+});
+
+test("each call keeps the limits it was dialed with", () => {
+  const dial = (ringMs: number, idleMs: number) => ring.dial(db, "x", "hi", undefined, { ringMs, idleMs }).call.id;
+  const [short, long, off] = [dial(H, H), dial(48 * H, H), dial(Infinity, Infinity)];
+  expect(ring.getCall(db, off)).toMatchObject({ answer_timeout_ms: null, idle_timeout_ms: null });
+  expect(ring.sweep(db, later(2 * H)).map((s) => s.call_id)).toEqual([short]);
+  expect(ring.sweep(db, later(49 * H)).map((s) => s.reason)).toEqual(["no answer within 2d"]);
+  expect(ring.getCall(db, long).state).toBe("dropped");
+  ring.answer(db, off, "y");
+  expect(ring.sweep(db, later(1000 * H))).toEqual([]);
+  expect(ring.getCall(db, off).state).toBe("connected");
 });
 
 test("a closing call ends when the other side never says bye", () => {
   const { call, handle: a } = ring.dial(db, "x", "hi");
   ring.answer(db, call.id, "y");
   ring.bye(db, a);
-  expect(ring.sweep(db, T, later(20_000))).toEqual([]);
-  expect(ring.sweep(db, T, later(40_000))).toEqual([
+  expect(ring.sweep(db, later(20_000))).toEqual([]);
+  expect(ring.sweep(db, later(40_000))).toEqual([
     { call_id: call.id, state: "ended", reason: "no reply to the bye within 30s; the call closes normally" },
   ]);
 });
@@ -259,8 +270,8 @@ test("a call to a specialist is dropped at its deadline even if everyone is acti
   const { call } = ring.dial(db, "frontend", "question", target);
   expect(call.deadline_at).not.toBeNull();
   expect(ring.countOpenCalls(db, "archivist")).toBe(1);
-  expect(ring.sweep(db, T, later(0.5 * H))).toEqual([]);
-  expect(ring.sweep(db, T, later(1.5 * H))).toEqual([
+  expect(ring.sweep(db, later(0.5 * H))).toEqual([]);
+  expect(ring.sweep(db, later(1.5 * H))).toEqual([
     { call_id: call.id, state: "dropped", reason: "the call went over archivist's 1h limit" },
   ]);
   // A dead supervisor no longer keeps the specialist busy.
