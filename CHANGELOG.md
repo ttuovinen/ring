@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Deleting a call right after hanging up no longer leaves its specialist's agent
   running.

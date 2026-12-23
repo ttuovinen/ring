@@ -54,7 +54,7 @@ run the smoke test yourself, pass the binary and the version it should report:
 
 ```sh
 bun run build
-scripts/smoke.sh dist/ring 0.1.0
+scripts/smoke.sh dist/ring 0.2.0
 ```
 
 ## Releasing
