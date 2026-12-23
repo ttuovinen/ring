@@ -22,7 +22,7 @@ export interface DashboardUpdate {
    * After a reconnect it can repeat some, so the page goes by their sequence numbers.
    */
   calls: CallDetail[];
-  /** Calls that were open and have since been deleted. */
+  /** Every call deleted since the previous event, however old: pages may still hold it. */
   gone: string[];
   /** The newest page of finished calls, only when it changed. */
   history: HistoryPage | null;
@@ -46,6 +46,11 @@ export function dashboardState(db: Database): DashboardSnapshot {
 export function trackChanges(db: Database): () => DashboardUpdate | null {
   let sent = new Map<string, { mark: string; seq: number }>();
   let sentHistory = "[]";
+  // Deletions are only ever added to this table, so row IDs give their order.
+  const deletedSince = db.query<{ at: number; id: string }, [number]>(
+    "SELECT rowid AS at, id FROM deleted_calls WHERE rowid > ? ORDER BY rowid",
+  );
+  let sentDeletion = db.query<{ at: number }, []>("SELECT COALESCE(MAX(rowid), 0) AS at FROM deleted_calls").get()!.at;
   const open = db.query<Call, []>(`SELECT ${CALL_COLUMNS} FROM calls WHERE state NOT IN ('ended', 'dropped')`);
   const byId = db.query<Call, [string]>(`SELECT ${CALL_COLUMNS} FROM calls WHERE id = ?`);
   const lastSeq = db.query<{ seq: number }, [string]>(
@@ -58,7 +63,7 @@ export function trackChanges(db: Database): () => DashboardUpdate | null {
   const read = db.transaction(() => {
     const next: typeof sent = new Map();
     const calls: CallDetail[] = [];
-    const gone: string[] = [];
+    const deleted = deletedSince.all(sentDeletion);
     for (const call of open.all()) {
       const seq = lastSeq.get(call.id)!.seq;
       const mark = `${call.state} ${call.updated_at} ${seq}`;
@@ -71,18 +76,19 @@ export function trackChanges(db: Database): () => DashboardUpdate | null {
       if (next.has(id)) continue;
       const call = byId.get(id);
       if (call) calls.push({ ...call, parties: getParties(db, id), messages: getMessages(db, id, before.seq) });
-      else gone.push(id);
     }
     // One more than a page, so that "are there older calls" changing counts as a change too.
     const nextHistory = JSON.stringify(newestFinished.all(HISTORY_LIMIT + 1));
     const history = nextHistory === sentHistory ? null : historyPage(db, { limit: HISTORY_LIMIT });
-    return { next, nextHistory, calls, gone, history };
+    const nextDeletion = deleted.at(-1)?.at ?? sentDeletion;
+    return { next, nextHistory, nextDeletion, calls, gone: deleted.map((d) => d.id), history };
   });
 
   return () => {
-    const { next, nextHistory, calls, gone, history } = read();
+    const { next, nextHistory, nextDeletion, calls, gone, history } = read();
     sent = next;
     sentHistory = nextHistory;
+    sentDeletion = nextDeletion;
     return calls.length || gone.length || history ? { type: "update", calls, gone, history } : null;
   };
 }

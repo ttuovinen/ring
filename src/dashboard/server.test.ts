@@ -285,12 +285,74 @@ test("updates carry only what changed, and heartbeats send nothing", () => {
     expect(last.history!.calls.map((c) => c.id)).toEqual([call.id]);
 
     ring.deleteCall(other, call.id);
-    expect(changes()).toMatchObject({ calls: [], gone: [], history: { calls: [] } });
+    expect(changes()).toMatchObject({ calls: [], gone: [call.id], history: { calls: [] } });
     ring.operatorHangup(other, quiet);
     ring.deleteCall(other, quiet); // Finished and deleted between two updates.
     expect(changes()).toMatchObject({ calls: [], gone: [quiet] });
   } finally {
     other.close();
+  }
+});
+
+test("deleting a call beyond the first page is still reported, once", () => {
+  const other = openDb(join(dir, "deletions.db"));
+  try {
+    const finish = () => ring.operatorHangup(other, ring.dial(other, "one", "hi").call.id);
+    for (let i = 0; i < 55; i++) finish();
+    const oldest = () => historyPage(other, { limit: 200 }).calls.at(-1)!.id;
+    ring.deleteCall(other, oldest()); // Before anyone was following.
+    const changes = trackChanges(other);
+    expect(changes()!.gone).toEqual([]);
+    const id = oldest();
+    ring.deleteCall(other, id);
+    expect(changes()).toEqual({ type: "update", calls: [], gone: [id], history: null });
+    expect(changes()).toBeNull();
+  } finally {
+    other.close();
+  }
+});
+
+test("a new page's snapshot and the updates after it start from the same moment", async () => {
+  // Another process commits whenever the dashboard starts a read of its own.
+  const path = join(dir, "moment.db");
+  const served = openDb(path);
+  const writer = openDb(path);
+  let commit = () => {};
+  const transaction = served.transaction.bind(served);
+  served.transaction = ((fn: (...args: unknown[]) => unknown) => {
+    const run = transaction(fn);
+    return (...args: unknown[]) => {
+      if (!served.inTransaction) commit();
+      return run(...args);
+    };
+  }) as typeof served.transaction;
+  const dash = startDashboard(served, 0);
+  const stream = new AbortController();
+  try {
+    let reads = 0;
+    let id = "";
+    commit = () => {
+      if (++reads === 2) id = ring.dial(writer, "between", "reads").call.id;
+    };
+    const reader = (await fetch(`${dash.url}/events`, { signal: stream.signal })).body!.getReader();
+    const decoder = new TextDecoder();
+    let text = decoder.decode((await reader.read()).value);
+    commit = () => {};
+    if (!id) id = ring.dial(writer, "between", "reads").call.id; // One read: nothing can come between.
+    ring.operatorHangup(writer, id);
+    while (!text.includes('"type":"update"')) text += decoder.decode((await reader.read()).value, { stream: true });
+    const [snapshot, update] = text
+      .split("\n\n")
+      .filter((b) => b.startsWith("data: "))
+      .map((b) => JSON.parse(b.slice(6))) as [DashboardSnapshot, DashboardUpdate];
+    // A call the snapshot showed as open must be reported when it finishes.
+    if (snapshot.active.some((c) => c.id === id)) expect(update.calls.map((c) => c.id)).toEqual([id]);
+    expect(update.history!.calls.map((c) => c.id)).toEqual([id]);
+  } finally {
+    stream.abort();
+    dash.stop();
+    writer.close();
+    served.close();
   }
 });
 

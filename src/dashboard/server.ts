@@ -43,8 +43,7 @@ export function startDashboard(db: Database, port = 7777) {
   const event = (data: unknown) => `data: ${JSON.stringify(data)}\n\n`;
   const changes = trackChanges(db);
 
-  const broadcast = () => {
-    const update = changes();
+  const broadcast = (update = changes()) => {
     if (!update) return;
     const chunk = event(update);
     for (const c of clients) send(c, chunk);
@@ -118,9 +117,11 @@ export function startDashboard(db: Database, port = 7777) {
       const stream = new ReadableStream<Uint8Array>({
         start(c) {
           controller = c;
-          // Bring everyone else up to date first, so later updates continue from this snapshot.
-          broadcast();
-          send(c, event(dashboardState(db)));
+          // Bring everyone else up to the same moment, so later updates continue from this snapshot.
+          // One read transaction: a call that came and went between two reads would be missed.
+          const { snapshot, update } = db.transaction(() => ({ snapshot: dashboardState(db), update: changes() }))();
+          broadcast(update);
+          send(c, event(snapshot));
           clients.add(c);
         },
         cancel() {

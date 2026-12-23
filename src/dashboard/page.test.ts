@@ -10,6 +10,7 @@ type Update = { calls: Live[]; gone?: string[]; history?: { calls: Row[]; next: 
 type Fetch = (url: string) => Promise<unknown>;
 
 function loadPage(fetch: Fetch, hash = "") {
+  const ticks: (() => void)[] = [];
   const inserted: string[] = [];
   const element = (): Record<string, unknown> => ({
     dataset: {},
@@ -41,9 +42,13 @@ function loadPage(fetch: Fetch, hash = "") {
     window,
     location: { hash },
     localStorage: { getItem: () => null, setItem() {} },
-    history: { replaceState() {} },
+    history: {
+      replaceState(_state: unknown, _title: string, url: string) {
+        globals.location.hash = url === "#" ? "" : url;
+      },
+    },
     EventSource: class {},
-    setInterval() {},
+    setInterval: (fn: () => void) => ticks.push(fn),
     fetch,
   };
   const script = /<script>([\s\S]*)<\/script>/.exec(DASHBOARD_HTML)![1]!;
@@ -65,6 +70,9 @@ function loadPage(fetch: Fetch, hash = "") {
     current: page.currentCall,
     active: page.active,
     inserted,
+    tick: () => {
+      for (const fn of ticks) fn();
+    },
     loadMore: page.loadMore,
     ids: () => page.finishedCalls().map((c) => c.id),
   };
@@ -103,14 +111,124 @@ test("calls pushed off the first page stay listed once older ones are loaded", a
   page.push(rows(6, 5, 4), "4");
   await page.loadMore();
   expect(page.ids()).toEqual(["6", "5", "4", "3", "2", "1"]);
-  page.push(rows(7, 6, 5), "5");
+  page.update({ calls: [], history: { calls: rows(7, 6, 5), next: "5" } });
   expect(page.ids()).toEqual(["7", "6", "5", "4", "3", "2", "1"]);
   // 6 was deleted elsewhere: the page moves up, and 6 isn't kept.
-  page.push(rows(7, 5, 4), "4");
+  page.update({ calls: [], gone: ["6"], history: { calls: rows(7, 5, 4), next: "4" } });
   expect(page.ids()).toEqual(["7", "5", "4", "3", "2", "1"]);
-  // Nothing in common with the last page (a long disconnect): start over rather than hide a gap.
-  page.push(rows(20, 19, 18), "18");
+  // Nothing in common with the last page: start over rather than hide a gap.
+  page.update({ calls: [], history: { calls: rows(20, 19, 18), next: "18" } });
   expect(page.ids()).toEqual(["20", "19", "18"]);
+});
+
+test("calls deleted elsewhere leave the older pages too, and the rest stay in order", async () => {
+  const page = loadPage(async (url) => ({
+    ok: true,
+    json: async () =>
+      url.startsWith("/api/history") ? { calls: rows(3, 2, 1), next: null } : { ...row(6), messages: [] },
+  }));
+  page.push(rows(6, 5, 4), "4");
+  await page.loadMore();
+  page.update({ calls: [], gone: ["6"], history: { calls: rows(5, 4, 3), next: "3" } });
+  page.update({ calls: [], gone: ["3"], history: { calls: rows(5, 4, 2), next: "2" } });
+  expect(page.ids()).toEqual(["5", "4", "2", "1"]);
+  page.update({ calls: [], gone: ["1"] }); // Beyond the first page, so the history itself didn't change.
+  expect(page.ids()).toEqual(["5", "4", "2"]);
+});
+
+test("a call deleted elsewhere closes, even when its transcript arrives late", async () => {
+  let deliver = () => {};
+  const page = loadPage(async () => {
+    await new Promise<void>((resolve) => {
+      deliver = resolve;
+    });
+    return { ok: true, json: async () => live(1, "ended", "m1") };
+  }, "#1");
+  page.push(rows(1), null);
+  deliver();
+  await Bun.sleep(5);
+  expect(page.current()).toMatchObject({ id: "1" });
+  page.update({ calls: [], gone: ["1"], history: { calls: [], next: null } });
+  expect(page.current()).toBeNull();
+
+  page.push(rows(3, 2), null); // Opens 3, which is deleted while it loads.
+  page.update({ calls: [], gone: ["3", "2"], history: { calls: [], next: null } });
+  deliver();
+  await Bun.sleep(5);
+  expect(page.current()).toBeNull();
+});
+
+test("reconnecting drops older pages, which may hold calls deleted meanwhile", async () => {
+  const page = loadPage(async (url) => ({
+    ok: true,
+    json: async () =>
+      url.startsWith("/api/history") ? { calls: rows(3, 2, 1), next: null } : { ...row(6), messages: [] },
+  }));
+  page.push(rows(6, 5, 4), "4");
+  await page.loadMore();
+  page.push(rows(6, 5, 4), "4");
+  expect(page.ids()).toEqual(["6", "5", "4"]);
+});
+
+test("after a reconnect, the open call is checked until the server answers", async () => {
+  const answers = [
+    { ok: true, status: 200, json: async () => live(1, "ended", "m1") },
+    { ok: false, status: 500 },
+    { ok: false, status: 404 },
+  ];
+  let requests = 0;
+  const page = loadPage(async () => answers[requests++] ?? { ok: false, status: 404 }, "#1");
+  page.push(rows(1), null);
+  await Bun.sleep(5);
+  expect(page.current()).toMatchObject({ id: "1" });
+  page.push([], null); // 1 was deleted while disconnected, and the first check fails.
+  await Bun.sleep(5);
+  expect(requests).toBe(2);
+  page.tick();
+  await Bun.sleep(5);
+  expect(requests).toBe(3);
+  expect(page.current()).toBeNull();
+});
+
+test("a transcript requested before a reconnect is ignored when it arrives after", async () => {
+  const deliver: ((response: unknown) => void)[] = [];
+  const page = loadPage(() => new Promise((resolve) => deliver.push(resolve)), "#1");
+  page.push(rows(1), null);
+  page.push([], null); // 1 was deleted while disconnected.
+  expect(deliver).toHaveLength(2); // Asked again, although the first request is still out.
+  deliver[0]!({ ok: true, status: 200, json: async () => live(1, "ended", "m1") });
+  await Bun.sleep(5);
+  expect(page.current()).toBeNull();
+  expect(deliver).toHaveLength(2); // The old answer didn't pass for the new one.
+  deliver[1]!({ ok: false, status: 404 });
+  await Bun.sleep(5);
+  expect(page.current()).toBeNull();
+});
+
+test("a failing server is asked once per event or tick, not in a loop", async () => {
+  let requests = 0;
+  const page = loadPage(async () => {
+    if (++requests > 20) return new Promise(() => {}); // Let a looping page settle so the test can fail.
+    return { ok: false, status: 500 };
+  });
+  page.push(rows(2, 1), null);
+  await Bun.sleep(20);
+  expect(requests).toBe(1);
+  page.tick();
+  await Bun.sleep(20);
+  expect(requests).toBe(2);
+});
+
+test("a listed call that no longer exists is dropped, not asked for again", async () => {
+  let requests = 0;
+  const page = loadPage(async () => {
+    if (++requests > 20) return new Promise(() => {});
+    return { ok: false, status: 404 };
+  });
+  page.push(rows(2, 1), null);
+  await Bun.sleep(20);
+  expect(requests).toBe(2); // Once for each listed call.
+  expect(page.ids()).toEqual([]);
 });
 
 const live = (n: number, state: string, ...bodies: string[]): Live => ({
