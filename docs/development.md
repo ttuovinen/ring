@@ -49,5 +49,22 @@ bun test         # Run just the tests
 ```
 
 Use `bun run format` to apply Biome's formatting to the source files.
-CI runs the checks on Linux and macOS, builds the binary and runs
-`./dist/ring --version`.
+CI runs the checks on Linux and macOS, builds the binary and smoke tests it. To
+run the smoke test yourself, pass the binary and the version it should report:
+
+```sh
+bun run build
+scripts/smoke.sh dist/ring 0.1.0
+```
+
+## Releasing
+
+1. Set the new version in `package.json` and rename the changelog's
+   "Unreleased" heading to it, for example `## 0.2.0`.
+2. Merge that to `main` and tag the merged commit: `git tag v0.2.0`.
+3. Push the tag: `git push origin v0.2.0`.
+
+The release workflow stops unless the tag is on `main` and matches both
+`package.json` and the changelog. It then runs the CI checks, builds the four
+binaries, smoke tests each on its own platform and publishes them. The release
+is live as soon as the workflow finishes.
