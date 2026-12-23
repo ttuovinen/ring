@@ -15,8 +15,9 @@
   `approval` fields.
 - The dashboard sends only what changed instead of everything on each update. An
   open transcript grows in place, so your text selection and position survive.
-- The dashboard no longer floods requests when its server is unreachable. Calls
-  no longer go missing from the list after loading older ones.
+- The dashboard no longer floods requests when its server is unreachable or
+  failing. Calls no longer go missing from the list after loading older ones, and
+  a deleted call disappears from every open page.
 - A caller is told when a specialist's process is no longer running.
 - `dial`, `say` and `bye` refuse text combined with `--file`. Previously the text
   was silently dropped.
