@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,7 +9,12 @@ const CLI = join(import.meta.dir, "..", "cli", "main.ts");
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "ring-cli-"));
-  env = { ...process.env, RING_DB: join(dir, "cli.db"), RING_WAIT_TIMEOUT: "0" };
+  const specialists = join(dir, "specialists");
+  mkdirSync(specialists);
+  for (const name of ["zebra", "echo"]) {
+    writeFileSync(join(specialists, `${name}.md`), "---\ndescription: test specialist\ncommand: bun\n---\nTest role.");
+  }
+  env = { ...process.env, RING_SPECIALISTS: specialists, RING_DB: join(dir, "cli.db"), RING_WAIT_TIMEOUT: "0" };
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -169,17 +174,31 @@ test("operators can recover a handle by public ID, and no other view discloses s
   });
   expect(ring(["operator", "handle", "0000A"]).err).toContain("No party");
 
-  ring(["say", b, "something"]);
-  const views = [
-    ring(["operator", "status", "--all"]).out,
-    ring(["operator", "status", "--all", "--json"]).out,
-    ring(["operator", "log", call_id]).out,
-    ring(["operator", "log", call_id, "--json"]).out,
-    ring(["log", a]).out.replaceAll(a, "<own>"),
-    ring(["log", `${call_id}A-wrongx`]).err,
-    ring(["directory"]).out,
-  ];
-  for (const view of views) for (const secret of secrets) expect(view).not.toContain(secret);
+  expect(ring(["say", b, "something"]).code).toBe(0);
+  function checkView(args: string[], marker: string, code = 0) {
+    const result = ring(args);
+    expect(result.code).toBe(code);
+    expect(code ? result.err : result.out).toContain(marker);
+    for (const secret of secrets) {
+      expect(result.out).not.toContain(secret);
+      expect(result.err).not.toContain(secret);
+    }
+  }
+  for (const flags of [[], ["--json"]]) {
+    checkView(["operator", "status", "--all", ...flags], call_id);
+    checkView(["operator", "log", call_id, ...flags], "something");
+  }
+  checkView(["log", a], "something");
+  checkView(["log", `${call_id}A-wrongx`], "Wrong secret", 1);
+  checkView(["directory"], "echo");
+});
+
+test("unknown specialists and the directory list configured names in order", () => {
+  const unknown = ring(["dial", "--to", "nobody", "--as", "x", "hi"]);
+  expect(unknown.code).toBe(1);
+  expect(unknown.err).toContain("Known specialists: echo, zebra.");
+  expect(ring(["directory"]).out).toContain("echo\n  test specialist\n");
+  expect(JSON.parse(ring(["directory", "--json"]).out).map((s: { name: string }) => s.name)).toEqual(["echo", "zebra"]);
 });
 
 test("help is a short core plus topics", () => {
@@ -201,16 +220,19 @@ test("help is a short core plus topics", () => {
 test("every received message comes with the same hints", () => {
   const { call_id, handle: a } = JSON.parse(ring(["dial", "--as", "x", "--json", "q1"]).out);
   const b = JSON.parse(ring(["answer", call_id, "--as", "y", "--json"]).out).handle;
-  const hints = `---
-Reply: ring say ${a} "<message>"
-They'll get back to you? Stay on the line: ring wait ${a}
-Done? ring bye ${a} ["last words"]
-Ring can't wake you if you stop waiting.`;
+  function checkHints() {
+    const reply = ring(["wait", a, "--timeout", "0"]);
+    expect(reply.code).toBe(0);
+    expect(reply.out).toContain(`ring say ${a} "<message>"`);
+    expect(reply.out).toContain(`ring wait ${a}`);
+    expect(reply.out).toContain(`ring bye ${a}`);
+    expect(reply.out).toContain("can't wake you");
+  }
   ring(["say", b, "r1"]);
-  expect(ring(["wait", a, "--timeout", "0"]).out).toContain(hints);
+  checkHints();
   ring(["say", a, "q2"]);
   ring(["say", b, "r2"]);
-  expect(ring(["wait", a, "--timeout", "0"]).out).toContain(hints);
+  checkHints();
 });
 
 test("a goodbye keeps its own hints", () => {

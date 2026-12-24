@@ -44,13 +44,15 @@ and unset `RING_SPECIALISTS` there too. Both sessions will look for
 ## Testing
 
 ```sh
-bun run check    # Run Biome, type checking and tests
-bun test         # Run just the tests
+bun run test:fast  # Core behavior, dashboard page logic and specialist definitions
+bun test           # Full suite, including subprocesses, local servers and compilation
+bun run check      # Biome, type checking and the full suite
 ```
 
 Use `bun run format` to apply Biome's formatting to the source files.
-CI runs the checks on Linux and macOS, builds the binary and smoke tests it. To
-run the smoke test yourself, pass the binary and the version it should report:
+CI builds once on each platform (Linux and macOS) and sets `RING_TEST_BINARY`
+to the absolute path of that executable for the full suite. The smoke test uses
+the same binary. To run it locally, pass the binary and the expected version.
 
 ```sh
 bun run build

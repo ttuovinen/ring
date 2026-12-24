@@ -162,7 +162,9 @@ test("the first goodbye persists a 30s deadline that a sweep enforces", () => {
   t += 29_000;
   expect(ring.sweep(db)).toEqual([]);
   t += 2_000;
-  expect(ring.sweep(db).map((s) => s.reason)).toEqual(["no reply to the bye within 30s; the call closes normally"]);
+  expect(ring.sweep(db)).toEqual([
+    { call_id: id, state: "ended", reason: "no reply to the bye within 30s; the call closes normally" },
+  ]);
   expect(ring.getCall(db, id)).toMatchObject({ state: "ended", closing_deadline_at: null });
 });
 
@@ -203,9 +205,11 @@ test("simultaneous goodbyes end the call and clear the deadline", () => {
   expect(ring.getCall(db, id)).toMatchObject({ state: "ended", closing_deadline_at: null });
 });
 
-test("an interrupted first goodbye (command exits right after) still expires", () => {
+test("a goodbye still expires after reopening the database", () => {
   const { id, a } = connected();
-  ring.bye(db, a); // process "exits" here; no waiter remains
+  ring.bye(db, a);
+  db.close();
+  db = openDb(join(dir, "life.db"));
   t += 45_000;
   expect(ring.sweep(db)).toHaveLength(1);
   expect(ring.getCall(db, id).state).toBe("ended");

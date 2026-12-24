@@ -13,11 +13,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../core/db.ts";
-import { deleteCall, operatorHangup } from "../core/index.ts";
+import { callDetail, deleteCall, getCall, operatorHangup } from "../core/index.ts";
 
 // End-to-end: real `dial --to`, a real detached supervisor, and scripted "agents" that use the CLI.
 
 const CLI = join(import.meta.dir, "..", "cli", "main.ts");
+let db: ReturnType<typeof openDb>;
 let dir: string;
 let env: Record<string, string | undefined>;
 
@@ -48,12 +49,16 @@ beforeAll(() => {
     RING_WAIT_TIMEOUT: "0",
     RING_TEST_CLI: CLI,
   };
+  db = openDb(env.RING_DB);
   for (const scenario of ["echo", "flaky", "quitter", "checker", "follower", "lingerer", "dialer", "sleeper"])
     specialist(scenario, scenario);
   specialist("stdin", "stdin");
   specialist("ghost", "", "", "definitely-not-a-real-command-xyz");
 });
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
 
 function ring(...args: string[]) {
   const p = Bun.spawnSync(["bun", CLI, ...args], { env });
@@ -79,7 +84,9 @@ async function until<T>(fn: () => T | undefined, ms = 15_000): Promise<T> {
   throw new Error("timed out");
 }
 
-const detail = (id: string) => JSON.parse(ring("operator", "log", id, "--json").out);
+function waitForState(id: string, state: "closing" | "ended" | "dropped") {
+  return until(() => (getCall(db, id).state === state ? callDetail(db, id) : undefined));
+}
 
 test("a specialist answers, talks and ends the call cleanly", async () => {
   const { id, a } = dial("echo");
@@ -87,7 +94,7 @@ test("a specialist answers, talks and ends the call cleanly", async () => {
   expect(reply.code).toBe(0);
   expect(reply.out).toContain(`echo from echo in ${dir}`);
   ring("bye", a, "--timeout", "0");
-  const ended = await until(() => (detail(id).state === "ended" ? detail(id) : undefined));
+  const ended = await waitForState(id, "ended");
   expect(ended.end_reason).toBe("both parties said bye");
   const logs = join(dir, "ring.db.logs");
   expect(statSync(logs).mode & 0o777).toBe(0o700);
@@ -111,14 +118,14 @@ test("dial --to calls a specialist and prints its reply in one command", () => {
 
 test("an agent that exits without saying bye is hung up for", async () => {
   const { id } = dial("flaky");
-  const d = await until(() => (detail(id).state === "dropped" ? detail(id) : undefined));
+  const d = await waitForState(id, "dropped");
   expect(d.end_reason).toBe("flaky hung up: the agent exited with code 7 without saying bye");
-  expect(d.messages.map((m: { body: string }) => m.body)).toContain("partial answer");
+  expect(d.messages.map((m) => m.body)).toContain("partial answer");
 }, 30_000);
 
 test("an agent that leaves after saying bye ends the call", async () => {
   const { id, a } = dial("quitter");
-  const d = await until(() => (detail(id).state === "ended" ? detail(id) : undefined));
+  const d = await waitForState(id, "ended");
   expect(d.end_reason).toBe("quitter left after saying bye");
   expect(ring("say", a, "one more thing").err).toContain("is over");
 }, 30_000);
@@ -131,7 +138,7 @@ test("messages in the prompt aren't delivered again by wait", async () => {
 
 test("a missing agent command is reported clearly", async () => {
   const { id } = dial("ghost");
-  const d = await until(() => (detail(id).state === "dropped" ? detail(id) : undefined));
+  const d = await waitForState(id, "dropped");
   expect(d.end_reason).toBe(
     "ghost hung up: couldn't start the agent: the agent's command wasn't found: definitely-not-a-real-command-xyz",
   );
@@ -156,14 +163,10 @@ test("deleting a call right after hanging up still stops its agent", async () =>
   const { id } = dial("sleeper");
   const log = join(dir, "ring.db.logs", `${id}.log`);
   await until(() => (readFileSync(log, "utf8").includes("agent running") ? true : undefined));
-  const pid: number = detail(id).agent_pid;
-  const db = openDb(env.RING_DB);
-  try {
-    operatorHangup(db, id);
-    deleteCall(db, id);
-  } finally {
-    db.close();
-  }
+  const pid = getCall(db, id).agent_pid;
+  if (!pid) throw new Error("Missing agent PID");
+  operatorHangup(db, id);
+  deleteCall(db, id);
   const alive = () => {
     try {
       return process.kill(pid, 0);
@@ -190,34 +193,25 @@ test("the prompt can be piped on stdin", async () => {
   expect(reply.out).toMatch(new RegExp(`got: - Call ID: ${id}. Your handle: ${id}B-[a-z0-9]{6}\\.`));
 }, 30_000);
 
-test("unknown specialists and the directory", () => {
-  expect(ring("dial", "--to", "nobody", "--as", "x", "hi").err).toContain(
-    'No specialist called "nobody". Known specialists: checker, dialer, echo, flaky, follower, ghost, lingerer, quitter, sleeper, stdin.',
-  );
-  const dirOut = ring("directory").out;
-  expect(dirOut).toContain("echo\n  test specialist\n");
-  expect(JSON.parse(ring("directory", "--json").out)).toHaveLength(10);
-});
-
 test("a conversation with a substantive follow-up ends with both goodbyes", async () => {
   const { id, a } = dial("follower");
   expect(ring("wait", a, "--timeout", "15").out).toContain("first answer");
   const followUp = ring("say", a, "Does that change if the list is empty?", "--timeout", "15");
   expect(followUp.out).toContain("second answer");
   ring("bye", a, "--timeout", "0", "thanks");
-  const d = await until(() => (detail(id).state === "ended" ? detail(id) : undefined));
+  const d = await waitForState(id, "ended");
   expect(d.end_reason).toBe("both parties said bye");
-  expect(d.messages.map((m: { body: string }) => m.body)).toEqual(
+  expect(d.messages.map((m) => m.body)).toEqual(
     expect.arrayContaining(["hello", "first answer", "Does that change if the list is empty?", "second answer"]),
   );
 }, 40_000);
 
 test("a caller who reopens after the agent's bye hears the agent has left", async () => {
   const { id, a } = dial("lingerer");
-  await until(() => (detail(id).state === "closing" ? true : undefined));
+  await waitForState(id, "closing");
   expect(ring("wait", a, "--timeout", "5").out).toContain("said bye");
-  ring("say", a, "wait, one correction", "--timeout", "0"); // reopens while the agent is still running
-  const d = await until(() => (detail(id).state === "dropped" ? detail(id) : undefined));
+  expect(ring("say", a, "wait, one correction", "--timeout", "0").code).toBe(0);
+  const d = await waitForState(id, "dropped");
   expect(d.end_reason).toBe("lingerer hung up: the agent exited with code 0 without saying bye");
 }, 40_000);
 

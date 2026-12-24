@@ -237,16 +237,6 @@ test("each call keeps the limits it was dialed with", () => {
   expect(ring.getCall(db, off).state).toBe("connected");
 });
 
-test("a closing call ends when the other side never says bye", () => {
-  const { call, handle: a } = ring.dial(db, "x", "hi");
-  ring.answer(db, call.id, "y");
-  ring.bye(db, a);
-  expect(ring.sweep(db, later(20_000))).toEqual([]);
-  expect(ring.sweep(db, later(40_000))).toEqual([
-    { call_id: call.id, state: "ended", reason: "no reply to the bye within 30s; the call closes normally" },
-  ]);
-});
-
 test("bye and hangup record end reasons", () => {
   const one = ring.dial(db, "x", "hi");
   const b1 = ring.answer(db, one.call.id, "y").handle;

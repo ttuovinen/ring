@@ -17,8 +17,8 @@ beforeAll(() => {
   d = startDashboard(db, 0);
 });
 afterAll(() => {
-  d.stop();
-  db.close();
+  d?.stop();
+  db?.close();
   rmSync(dir, { recursive: true, force: true });
 });
 

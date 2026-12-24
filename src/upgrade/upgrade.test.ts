@@ -34,7 +34,7 @@ beforeAll(() => {
   source = { latest: `${base}/latest`, download: `${base}/download` };
 });
 afterAll(() => {
-  server.stop(true);
+  server?.stop(true);
   rmSync(dir, { recursive: true, force: true });
 });
 
