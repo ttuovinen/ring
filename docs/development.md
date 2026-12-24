@@ -56,7 +56,7 @@ the same binary. To run it locally, pass the binary and the expected version.
 
 ```sh
 bun run build
-scripts/smoke.sh dist/ring 0.2.0
+scripts/smoke.sh dist/ring 0.2.1
 ```
 
 ## Releasing

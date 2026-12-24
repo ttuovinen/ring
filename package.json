@@ -1,6 +1,6 @@
 {
   "name": "ring",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A local telephone exchange for AI agents",
   "author": "Teemu T. Tuovinen",
   "private": true,

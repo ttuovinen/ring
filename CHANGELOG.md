@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 - New wording to keep agents from leaving a call before the other side has
   reported back. Ring no longer suggests sending "Let me check" messages, which
@@ -8,7 +8,8 @@
   their time and speaks first. After each message, Ring reminds agents to stay on
   the line if the other side will get back to them.
 - When a wait times out, Ring asks agents that stop waiting to tell their user
-  that the call is still open.
+  that the call is still open. The message now starts with "No reply in 90s"
+  instead of "No reply yet", in case a script looks for it.
 
 ## 0.2.0
 
