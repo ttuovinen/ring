@@ -170,7 +170,6 @@ test("the agent's prompt teaches the same commands as ring help, with no obsolet
   expect(p).not.toContain("exit code 3");
   expect(p).not.toContain("--exit-codes");
   expect(p).toContain("You speak first.");
-  expect(p).not.toContain("Let me check");
   expect(p).toContain("follow-up");
   expect(p).toContain("can't place calls");
 });

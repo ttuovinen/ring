@@ -43,7 +43,7 @@ switch (process.argv[2]) {
   case "lingerer": // Says bye, then lingers: the caller can reopen in between.
     say("answer");
     bye();
-    await Bun.sleep(1200);
+    if (!wait(10).out.includes("wait, one correction")) process.exit(1);
     break;
   case "dialer": // Tries to place a call of its own, and reports whether that worked.
     say(`dial exit ${ring("dial", "--as", "sub", "hi").code}`);

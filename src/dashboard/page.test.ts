@@ -37,7 +37,10 @@ function loadPage(fetch: Fetch, hash = "") {
     body: element(),
   };
   const window = { matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {} };
+  // Keep requests in start order so tests can await one response while another is pending.
+  const details: Promise<void>[] = [];
   const globals = {
+    trackDetail: (request: Promise<void>) => details.push(request),
     document,
     window,
     location: { hash },
@@ -54,7 +57,13 @@ function loadPage(fetch: Fetch, hash = "") {
   const script = /<script>([\s\S]*)<\/script>/.exec(DASHBOARD_HTML)![1]!;
   const page = new Function(
     ...Object.keys(globals),
-    `${script}\nreturn { es, loadMore, finishedCalls, currentCall, active: () => data.active };`,
+    `${script}\nconst originalLoad = loadDetail;
+    loadDetail = (id) => {
+      const request = originalLoad(id);
+      trackDetail(request);
+      return request;
+    };
+    return { es, loadMore, finishedCalls, currentCall, active: () => data.active };`,
   )(...Object.values(globals)) as {
     es: { onmessage(e: { data: string }): void };
     loadMore(): Promise<void>;
@@ -67,6 +76,11 @@ function loadPage(fetch: Fetch, hash = "") {
       page.es.onmessage({ data: JSON.stringify({ type: "snapshot", active, history: { calls, next } }) }),
     update: (u: Update) =>
       page.es.onmessage({ data: JSON.stringify({ type: "update", gone: [], history: null, ...u }) }),
+    async nextDetail() {
+      const request = details.shift();
+      if (!request) throw new Error("Expected a transcript request");
+      await request;
+    },
     current: page.currentCall,
     active: page.active,
     inserted,
@@ -95,10 +109,10 @@ test("an unreachable server is asked once per event, not in a loop", async () =>
     throw new Error("connection refused");
   }, "#1234");
   page.push([], null);
-  await Bun.sleep(20);
+  await page.nextDetail();
   expect(requests).toBe(1);
   page.push([], null);
-  await Bun.sleep(20);
+  await page.nextDetail();
   expect(requests).toBe(2);
 });
 
@@ -146,7 +160,7 @@ test("a call deleted elsewhere closes, even when its transcript arrives late", a
   }, "#1");
   page.push(rows(1), null);
   deliver();
-  await Bun.sleep(5);
+  await page.nextDetail();
   expect(page.current()).toMatchObject({ id: "1" });
   page.update({ calls: [], gone: ["1"], history: { calls: [], next: null } });
   expect(page.current()).toBeNull();
@@ -154,7 +168,7 @@ test("a call deleted elsewhere closes, even when its transcript arrives late", a
   page.push(rows(3, 2), null); // Opens 3, which is deleted while it loads.
   page.update({ calls: [], gone: ["3", "2"], history: { calls: [], next: null } });
   deliver();
-  await Bun.sleep(5);
+  await page.nextDetail();
   expect(page.current()).toBeNull();
 });
 
@@ -179,13 +193,13 @@ test("after a reconnect, the open call is checked until the server answers", asy
   let requests = 0;
   const page = loadPage(async () => answers[requests++] ?? { ok: false, status: 404 }, "#1");
   page.push(rows(1), null);
-  await Bun.sleep(5);
+  await page.nextDetail();
   expect(page.current()).toMatchObject({ id: "1" });
   page.push([], null); // 1 was deleted while disconnected, and the first check fails.
-  await Bun.sleep(5);
+  await page.nextDetail();
   expect(requests).toBe(2);
   page.tick();
-  await Bun.sleep(5);
+  await page.nextDetail();
   expect(requests).toBe(3);
   expect(page.current()).toBeNull();
 });
@@ -197,11 +211,11 @@ test("a transcript requested before a reconnect is ignored when it arrives after
   page.push([], null); // 1 was deleted while disconnected.
   expect(deliver).toHaveLength(2); // Asked again, although the first request is still out.
   deliver[0]!({ ok: true, status: 200, json: async () => live(1, "ended", "m1") });
-  await Bun.sleep(5);
+  await page.nextDetail();
   expect(page.current()).toBeNull();
   expect(deliver).toHaveLength(2); // The old answer didn't pass for the new one.
   deliver[1]!({ ok: false, status: 404 });
-  await Bun.sleep(5);
+  await page.nextDetail();
   expect(page.current()).toBeNull();
 });
 
@@ -212,10 +226,10 @@ test("a failing server is asked once per event or tick, not in a loop", async ()
     return { ok: false, status: 500 };
   });
   page.push(rows(2, 1), null);
-  await Bun.sleep(20);
+  await page.nextDetail();
   expect(requests).toBe(1);
   page.tick();
-  await Bun.sleep(20);
+  await page.nextDetail();
   expect(requests).toBe(2);
 });
 
@@ -226,7 +240,8 @@ test("a listed call that no longer exists is dropped, not asked for again", asyn
     return { ok: false, status: 404 };
   });
   page.push(rows(2, 1), null);
-  await Bun.sleep(20);
+  await page.nextDetail();
+  await page.nextDetail();
   expect(requests).toBe(2); // Once for each listed call.
   expect(page.ids()).toEqual([]);
 });

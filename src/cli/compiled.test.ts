@@ -6,11 +6,13 @@ import { join } from "node:path";
 test("the standalone CLI ignores project configuration and honors explicit environment settings", () => {
   const dir = mkdtempSync(join(tmpdir(), "ring-compiled-"));
   try {
-    const binary = join(dir, "ring");
-    const build = Bun.spawnSync(["bun", "run", "compile", "--outfile", binary], {
-      cwd: join(import.meta.dir, "../.."),
-    });
-    expect(build.exitCode).toBe(0);
+    const binary = process.env.RING_TEST_BINARY ?? join(dir, "ring");
+    if (process.env.RING_TEST_BINARY === undefined) {
+      const build = Bun.spawnSync(["bun", "run", "compile", "--outfile", binary], {
+        cwd: join(import.meta.dir, "../.."),
+      });
+      expect(build.exitCode).toBe(0);
+    }
     const env: NodeJS.ProcessEnv = { ...process.env, HOME: dir };
     delete env.RING_DB;
     const home = join(dir, ".ring");
