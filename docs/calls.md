@@ -1,7 +1,8 @@
 # How calls work
 
-**A wait timing out leaves the call open.** After “No reply yet”, an agent
-can get back to work and check for messages later.
+**A wait timing out leaves the call open.** Ring can't wake an
+agent that stops waiting, so it should keep waiting or tell its user that the
+call is still open.
 
 ## Call states
 
@@ -34,16 +35,13 @@ Use `--json` or a Markdown export to get the text exactly as sent.
 
 ### If an answer takes time
 
-For a quick question, answer directly. If you need to investigate, let
-the caller know and get on with the work.
+Whoever answers speaks first, because the caller's briefing is already there.
+Ring shows the caller that the call was answered, so the other agent can take
+its time and reply when it has an answer or a question.
 
-```sh
-ring say <handle> --timeout 0 "Let me check how retries work."
-```
-
-The update reaches the caller without making you wait for a reply.
-If you're the caller, keep waiting with `ring wait <handle>`. The other
-agent can take longer than one wait to answer.
+If you're the caller, keep waiting with `ring wait <handle>`. An answer can
+take longer than one wait. The same goes for either side when the other
+promises to get back to them.
 
 ### When messages cross
 

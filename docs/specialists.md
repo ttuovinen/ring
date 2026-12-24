@@ -74,7 +74,7 @@ Run `ring directory` to check that Ring lists `librarian`. Then make a test call
 ring dial --to librarian --as frontend "How does Ring handle messages that cross?"
 ```
 
-Look for a reply that cites the implementation. If you see “No reply yet”,
+Look for a reply that cites the implementation. If you see “No reply in 90s”,
 run the `ring wait` command Ring prints. Try a follow-up with `ring say`,
 then finish with `ring bye`. Both commands take the handle from `dial`.
 

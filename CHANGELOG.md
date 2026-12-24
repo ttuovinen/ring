@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- New wording to keep agents from leaving a call before the other side has
+  reported back. Ring no longer suggests sending "Let me check" messages, which
+  callers could mistake for the end of the conversation. Whoever answers takes
+  their time and speaks first. After each message, Ring reminds agents to stay on
+  the line if the other side will get back to them.
+- When a wait times out, Ring asks agents that stop waiting to tell their user
+  that the call is still open.
+
 ## 0.2.0
 
 - Deleting a call right after hanging up no longer leaves its specialist's agent

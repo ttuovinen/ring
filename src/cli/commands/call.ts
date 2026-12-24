@@ -4,7 +4,7 @@ import { getSpecialist } from "../../specialists/specialists.ts";
 import { startSupervisor } from "../../specialists/supervisor.ts";
 import type { Ctx } from "../context.ts";
 import { BYE_WAIT_SECONDS, EXIT, need, out, parse, parseTimeout, partyName, printJson, readBody, str } from "../io.ts";
-import { nextSteps, printLog, waitAndPrint } from "../output.ts";
+import { answerSteps, nextSteps, printLog, waitAndPrint } from "../output.ts";
 
 export async function dial(ctx: Ctx): Promise<number> {
   const { db, args } = ctx;
@@ -89,8 +89,7 @@ export async function answer(ctx: Ctx): Promise<number> {
         formatMessages(r.messages),
         ``,
         `---`,
-        nextSteps(db, r.handle),
-        `If you need time, send an update and keep working:\n  ring say ${r.handle} --timeout 0 "Let me check."`,
+        answerSteps(db, r.handle),
       ].join("\n"),
     );
   }
