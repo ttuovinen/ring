@@ -11,6 +11,10 @@ function ring(...args: string[]): { code: number; out: string } {
 const say = (text: string) => ring("say", handle, text, "--timeout", "0");
 const wait = (seconds: number) => ring("wait", handle, "--timeout", String(seconds));
 const bye = (text = "") => ring("bye", handle, "--timeout", "0", ...(text ? [text] : []));
+function waitReport(out: string): string {
+  if (!out.includes("No reply yet")) return "wait: delivered";
+  return out.includes("your user") ? "wait: mentions a user" : "wait: nothing new"; // a specialist has no user
+}
 
 switch (process.argv[2]) {
   case "echo": // Replies once, waits for the caller, says bye.
@@ -27,7 +31,7 @@ switch (process.argv[2]) {
     bye();
     break;
   case "checker": // Reports whether wait has anything left to deliver after the prompt was built.
-    say(wait(0).out.includes("No reply yet") ? "wait: nothing new" : "wait: delivered");
+    say(waitReport(wait(0).out));
     break;
   case "follower": // Answers, takes a follow-up, answers again, then says bye.
     say("first answer");

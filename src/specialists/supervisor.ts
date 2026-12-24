@@ -160,11 +160,11 @@ Talk to the caller only through the ring CLI, by running these shell commands. N
 
 Run each ring command on its own: no ";", "&&", "|" or extra commands such as echo around it. Your permissions may allow only the ring commands themselves, and a combined command is refused as a whole. You don't need exit codes: wait's output says whether messages arrived, nothing came yet, or the call is over.
 
-- If you need time to investigate, send an update and keep working: ring say ${handle} --timeout 0 "Let me check."
+- You speak first. The caller can see that the call was answered, so take your time and reply when you have an answer or a question.
 - Reply and wait for the caller's answer: ring say ${handle} "your message"
   (\\n makes a line break. For long or code-heavy replies use stdin: ring say ${handle} - <<'EOF' ... EOF)
 - Just wait for the caller's next message: ring wait ${handle}
-  By default, say and wait listen for up to ${AGENT_WAIT_SECONDS}s for the caller. They print new messages, or "No reply yet" (wait again), or "Call ... is over". If your shell tool stops commands sooner than that, add --timeout <seconds>.
+  By default, say and wait listen for up to ${AGENT_WAIT_SECONDS}s for the caller. They print new messages, or "No reply" (wait again), or "Call ... is over". If your shell tool stops commands sooner than that, add --timeout <seconds>.
 - Finish: ring bye ${handle} "short closing note"
 
 Work on the caller's request, reply with what they need, then wait for their response. The caller may take a while to read and reply, so keep waiting while the call is open. A follow-up question may change your answer: take it as seriously as the first. Keep going until the caller says bye (then say bye too) or the call is over. Ring ends the call after ${formatDuration(def.maxDurationMs)} at most.

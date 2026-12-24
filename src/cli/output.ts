@@ -24,15 +24,29 @@ export async function waitAndPrint(
   } else if (r.status === "messages") {
     out(`${formatMessages(r.messages)}\n\n---\n${nextSteps(db, handle)}`);
   } else if (r.status === "timeout") {
-    out(
-      `No reply yet on call ${r.call.id} (waited ${timeoutS}s). The call is still open.\n` +
-        `${ring.waitingStatus(db, handle)}\n` +
-        `Keep waiting: ring wait ${h}${flags}`,
-    );
+    const lines = [
+      `No reply ${timeoutS > 0 ? `in ${timeoutS}s` : "yet"}. Call ${r.call.id} is open.`,
+      ring.waitingStatus(db, handle),
+      `Keep waiting: ring wait ${h}${flags}`,
+    ];
+    // Nothing wakes an agent that stops waiting, so its user has to know. A specialist has no user.
+    const isSpecialist = r.call.specialist !== null && ring.getParty(db, handle).role === "B";
+    if (!isSpecialist) lines.push("Stopping? Tell your user the call is still open.");
+    out(lines.join("\n"));
   } else {
     out(`Call ${r.call.id} is over (${ring.describeState(r.call)}). Nothing more to read.`);
   }
   return EXIT.ok;
+}
+
+/** What to tell an agent that has just answered: the briefing is in, so it speaks first. */
+export function answerSteps(db: Database, handle: string): string {
+  const party = ring.getParty(db, handle);
+  if (ring.getCall(db, party.call_id).state !== "connected") return nextSteps(db, handle);
+  return (
+    `They can see that you answered. Take your time, then reply when you have an answer or a question:\n` +
+    `  ring say ${handle} "<message>"`
+  );
 }
 
 /** Tell the agent what it can do next, given where the call stands. */
@@ -51,18 +65,11 @@ export function nextSteps(db: Database, handle: string): string {
   if (other?.said_bye) {
     return `${other.label} said bye. Say bye to end the call:\n  ring bye ${h} ["last words"]\nOr, if there's more to discuss, keep talking (this reopens the call):\n  ring say ${h} "<message>"`;
   }
-  // Full hints for the first exchange (a caller's opening message counts as its first), then
-  // one compact line. State changes above always get their own wording; the handle stays in view.
-  const spoken = db
-    .query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM messages WHERE from_handle = ? AND kind = 'text'")
-    .get(party.handle)!.n;
-  if (spoken > 1 && other) {
-    return `Next: ring say ${h} "<message>" · or bye ${h} when you're done`;
-  }
   const lines = [
-    `Reply and wait for the answer: ring say ${h} "<message>"`,
-    `Just wait:                     ring wait ${h}`,
-    `End when you're done:          ring bye ${h} ["last words"]`,
+    `Reply: ring say ${h} "<message>"`,
+    `They'll get back to you? Stay on the line: ring wait ${h}`,
+    `Done? ring bye ${h} ["last words"]`,
+    `Ring can't wake you if you stop waiting.`,
   ];
   if (!other) {
     lines.unshift(`Call ${call.id} hasn't been answered yet. Messages you send now will be waiting for the callee.`);

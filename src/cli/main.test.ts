@@ -101,7 +101,8 @@ test("say sends and waits in one command; bye confirms and says how the call end
   expect(quick.out).not.toContain("ring wait");
 
   const waited = ring(["say", a, "--timeout", "0.2", "Still there?"]);
-  expect(waited.out).toContain("No reply yet");
+  expect(waited.out).toContain(`No reply in 0.2s. Call ${call_id} is open.`);
+  expect(waited.out).toContain("Stopping? Tell your user the call is still open.");
   expect(waited.out).toContain(`Keep waiting: ring wait ${a}`); // not "say again"
   expect(JSON.parse(ring(["say", a, "--timeout", "0", "--json", "Hello?"]).out)).toMatchObject({
     call_id,
@@ -197,16 +198,28 @@ test("help is a short core plus topics", () => {
   expect(ring(["help", "nope"]).err).toContain('No help topic "nope"');
 });
 
-test("hints are full for the first exchange, then compact", () => {
+test("every received message comes with the same hints", () => {
   const { call_id, handle: a } = JSON.parse(ring(["dial", "--as", "x", "--json", "q1"]).out);
   const b = JSON.parse(ring(["answer", call_id, "--as", "y", "--json"]).out).handle;
+  const hints = `---
+Reply: ring say ${a} "<message>"
+They'll get back to you? Stay on the line: ring wait ${a}
+Done? ring bye ${a} ["last words"]
+Ring can't wake you if you stop waiting.`;
   ring(["say", b, "r1"]);
-  expect(ring(["wait", a, "--timeout", "0"]).out).toContain("Reply and wait for the answer:"); // first reply
+  expect(ring(["wait", a, "--timeout", "0"]).out).toContain(hints);
   ring(["say", a, "q2"]);
   ring(["say", b, "r2"]);
-  const later = ring(["wait", a, "--timeout", "0"]).out;
-  expect(later).toContain(`Next: ring say ${a} "<message>" · or bye ${a} when you're done`);
-  expect(later).not.toContain("Reply and wait for the answer:");
+  expect(ring(["wait", a, "--timeout", "0"]).out).toContain(hints);
+});
+
+test("a goodbye keeps its own hints", () => {
+  const { call_id, handle: a } = JSON.parse(ring(["dial", "--as", "x", "--json", "q1"]).out);
+  const b = /Your private handle: (\S+)/.exec(ring(["answer", call_id]).out)![1]!;
+  ring(["bye", a, "--timeout", "0"]);
+  const out = ring(["wait", b, "--timeout", "0"]).out;
+  expect(out).toContain("said bye. Say bye to end the call:");
+  expect(out).not.toContain("can't wake you");
 });
 
 test("errors exit 1 with a message", () => {
@@ -287,13 +300,15 @@ test("an update lets the caller keep waiting while the other side investigates",
   const { call_id, handle: caller } = JSON.parse(ring(["dial", "--json", "What changed?"]).out);
   const answer = ring(["answer", call_id]).out;
   const callee = /Your private handle: (\S+)/.exec(answer)![1]!;
-  expect(answer).toContain(`ring say ${callee} --timeout 0`);
+  expect(answer).toContain("They can see that you answered. Take your time");
+  expect(answer).toContain(`ring say ${callee} "<message>"`);
+  expect(answer).not.toContain("ring wait"); // whoever answers speaks first
   const update = ring(["say", callee, "--timeout", "0", "Checking the code."]);
   expect(update.code).toBe(0);
   expect(update.out).toContain("Sent message");
   expect(update.out).not.toContain("ring wait");
   expect(ring(["wait", caller]).out).toContain("Checking the code.");
-  expect(ring(["wait", caller]).out).toContain("The call is still open.");
+  expect(ring(["wait", caller]).out).toContain(`Call ${call_id} is open.`);
   ring(["say", callee, "We retry twice."]);
   expect(ring(["wait", caller]).out).toContain("We retry twice.");
 });
